@@ -49,25 +49,8 @@ Save a program as `hello.b`:
 ```blang
 #head "stdsrt"
 
-type Person {
-    str name;
-
-    init Person {
-        name = "world";
-    }
-
-    destruct Person {
-        system.out(name, " is gone\n");
-    }
-
-    void greet {
-        system.out("hello, ", name, "\n");
-    }
-};
-
 int main {
-    Person p;
-    p.greet();
+    system.out("Hello World\n");
     return 0;
 }
 ```
@@ -82,8 +65,7 @@ Compile and run it with the toolchain just built:
 Output:
 
 ```text
-hello, world
-world is gone
+Hello World
 ```
 
 Without `-o`, the output is `a.exe`.
@@ -139,6 +121,8 @@ The import libraries in `lib\` are `brtm.lib`, `bprintf.lib`, `bfile.lib`, `bmat
 | `bootstrap/includes/bl/` | The 33 `.bh` standard headers used while building the compiler itself. |
 | `runtime/` | b sources for the six runtime DLLs listed above. |
 | `lib/` | Import libraries for `-l<name>`: `bfile.lib`, `bmath.lib`, `bprintf.lib`, `brtm.lib`, `bwin.lib`. |
+| `bin/` | C++ Complier: `blang.exe`, `gn.exe`, `cmp.exe`, `libbile.dll`, `libbmath.dll`, `libbprintf.dll`, `libbrtm.dll`, `libstr.dll`, `libbthread.dll`, `libbwin.dll`. |
+| `meta/` | Each .bmeta |
 | `native/` | Signature-only declarations (`*.dll.b`) for Windows system DLLs; `-m` creates `meta/*.bmeta` from them. |
 | `vsex/blang/` | VS Code language support: extension manifest, language configuration, TextMate grammar and icon. |
 
