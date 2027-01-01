@@ -1,0 +1,84 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/unique: sole-ownership smart pointer.
+ ~
+ ~  unique(T) allocates and owns one T value. get/at/raw read the pointer,
+ ~  valid tests it, take transfers ownership out and clears the object, reset
+ ~  replaces the owned pointer and releases the old one, and release clears
+ ~  it. Its destructor releases the value automatically. A unique value must
+ ~  not be copied by ordinary assignment; pass its address or use take().
+ ~!
+
+#once
+
+#head "exception"
+
+introduce TYPENAME T {
+    type unique {
+        @T p;
+
+        void make -> T value {
+            T proto;
+            int bytes = size proto;
+            if bytes < 1 {
+                bytes = 1;
+            }
+            @T np;
+            malloc(@np, bytes);
+            if np == null {
+                throw E_ALLOC;
+            }
+            $np = value;
+            p = np;
+        }
+
+        destruct unique {
+            if p != null {
+                @T q = p;
+                unlink(@q);
+            }
+            p = null;
+        }
+
+        bool valid {
+            return p != null;
+        }
+
+        T get {
+            @T q = p;
+            return $q;
+        }
+
+        @T at {
+            @T q = p;
+            return q;
+        }
+
+        @T raw {
+            @T q = p;
+            return q;
+        }
+
+        @T take {
+            @T q = p;
+            p = null;
+            return q;
+        }
+
+        void reset -> @T ptr {
+            if p != null {
+                @T old = p;
+                unlink(@old);
+            }
+            p = ptr;
+        }
+
+        void release {
+            if p != null {
+                @T old = p;
+                unlink(@old);
+            }
+            p = null;
+        }
+    };
+}

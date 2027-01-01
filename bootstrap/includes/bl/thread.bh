@@ -1,0 +1,88 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/thread: thread lifecycle and a basic mutex.
+ ~
+ ~  The runtime stubs call libbthread.dll. createThread passes a raw
+ ~  @func worker to the operating system and stores the new thread handle in
+ ~  the @void cell given by the caller; waitThreadReturn waits for that
+ ~  handle, closes it and clears the cell. threadSleep, threadYield and
+ ~  threadId query or pause the current thread, and threadExit ends it.
+ ~
+ ~  A worker is a free function taking one @void argument and returning int;
+ ~  cast its name with (@func) when passing it to createThread. Capturing
+ ~  lambdas are not raw @func values. The mutex type owns a system exclusive
+ ~  lock: its constructor creates it, lock/unlock guard a critical section,
+ ~  tryLock reports whether the lock was acquired, and its destructor releases
+ ~  the system resource. Including this header automatically links libbthread.
+ ~!
+
+#once
+
+#bto -dbthread
+
+ stub bool _bthread_create -> @void addr, @func fn;
+
+ stub bool _bthread_wait -> @void addr;
+
+ stub void _bthread_sleep -> int ms;
+
+ stub void _bthread_yield;
+
+ stub int _bthread_id;
+
+ stub void _bthread_exit -> int code;
+
+ stub @void _bthread_mutex_new;
+
+ stub void _bthread_mutex_free -> @void cell;
+
+ stub void _bthread_mutex_lock -> @void cell;
+
+ stub void _bthread_mutex_unlock -> @void cell;
+
+ stub int _bthread_mutex_trylock -> @void cell;
+
+!!! An exclusive mutex. Declare it as an object; its constructor creates the
+!!! system lock and its destructor releases it.
+type mutex {
+    @void h;
+
+    init mutex {
+        h = _bthread_mutex_new();
+    }
+
+    destruct mutex {
+        if h != null {
+            _bthread_mutex_free(h);
+        }
+        h = null;
+    }
+
+    void lock {
+        _bthread_mutex_lock(h);
+    }
+
+    void unlock {
+        _bthread_mutex_unlock(h);
+    }
+
+    bool tryLock {
+        if _bthread_mutex_trylock(h) != 0 {
+            return true;
+        }
+        return false;
+    }
+};
+
+bool createThread -> @void addr, @func fn { return (bool)_bthread_create(addr, fn); }
+bool waitThreadReturn -> @void addr { return (bool)_bthread_wait(addr); }
+void threadSleep -> int ms { _bthread_sleep(ms); }
+void threadYield { _bthread_yield(); }
+int threadId { return _bthread_id(); }
+void threadExit -> int code { _bthread_exit(code); }
+attribute createThread: USED
+attribute waitThreadReturn: USED
+attribute threadSleep: USED
+attribute threadYield: USED
+attribute threadId: USED
+attribute threadExit: USED

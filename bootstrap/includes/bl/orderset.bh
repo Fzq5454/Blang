@@ -1,0 +1,147 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/orderset: ordered set of unique keys.
+ ~
+ ~  orderset(K) stores unique keys in ascending order in one vector. Lookup is
+ ~  a binary search O(log n), while add and remove shift the tail O(n). The
+ ~  key type K must provide B's `<` and `==` operators.
+ ~
+ ~  has/add/remove manage membership, and begin/end plus lowerBound/upperBound
+ ~  expose orderset_iter(K) cursors over the sorted keys. start() is the first
+ ~  key and stop() is the past-the-end sentinel. Structural changes invalidate
+ ~  existing iterators.
+ ~!
+
+#once
+
+#head "vector"
+
+introduce TYPENAME K {
+    type orderset_iter {
+        @K kdata;
+        int index;
+        int total;
+
+        bool valid {
+            return index >= 0 && index < total;
+        }
+
+        K key {
+            if index >= 0 && index < total {
+                @K it_kd = kdata;
+                @K it_kp = it_kd + index;
+                return $it_kp;
+            }
+            K it_none;
+            return it_none;
+        }
+
+        void next {
+            if index < total {
+                index = index + 1;
+            }
+        }
+
+        void prev {
+            if index > 0 {
+                index = index - 1;
+            }
+        }
+    };
+}
+
+introduce TYPENAME K {
+    type orderset {
+        vector(K) keys;
+
+        int length {
+            return keys.len;
+        }
+
+        bool empty {
+            return keys.len == 0;
+        }
+
+        void clear {
+            keys.clear();
+        }
+
+        int lowerIndex -> K key {
+            int sl_lo = 0;
+            int sl_hi = keys.len;
+            while sl_lo < sl_hi {
+                int sl_mid = sl_lo + (sl_hi - sl_lo) / 2;
+                if keys.get(sl_mid) < key {
+                    sl_lo = sl_mid + 1;
+                } else {
+                    sl_hi = sl_mid;
+                }
+            }
+            return sl_lo;
+        }
+
+        int upperIndex -> K key {
+            int su_lo = 0;
+            int su_hi = keys.len;
+            while su_lo < su_hi {
+                int su_mid = su_lo + (su_hi - su_lo) / 2;
+                if !(key < keys.get(su_mid)) {
+                    su_lo = su_mid + 1;
+                } else {
+                    su_hi = su_mid;
+                }
+            }
+            return su_lo;
+        }
+
+        bool has -> K key {
+            int sh_i = lowerIndex(key);
+            if sh_i < keys.len && keys.get(sh_i) == key {
+                return true;
+            }
+            return false;
+        }
+
+        bool add -> K key {
+            int sa_i = lowerIndex(key);
+            if sa_i < keys.len && keys.get(sa_i) == key {
+                return false;
+            }
+            keys.insertAt(sa_i, key);
+            return true;
+        }
+
+        bool remove -> K key {
+            int sr_i = lowerIndex(key);
+            if sr_i >= keys.len || !(keys.get(sr_i) == key) {
+                return false;
+            }
+            keys.removeAt(sr_i);
+            return true;
+        }
+
+        orderset_iter(K) iterAt -> int at {
+            orderset_iter(K) it;
+            it.kdata = keys.data;
+            it.index = at;
+            it.total = keys.len;
+            return it;
+        }
+
+        orderset_iter(K) start {
+            return iterAt(0);
+        }
+
+        orderset_iter(K) stop {
+            return iterAt(keys.len);
+        }
+
+        orderset_iter(K) lowerBound -> K key {
+            return iterAt(lowerIndex(key));
+        }
+
+        orderset_iter(K) upperBound -> K key {
+            return iterAt(upperIndex(key));
+        }
+    };
+}

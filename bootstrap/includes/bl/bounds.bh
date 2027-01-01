@@ -1,0 +1,95 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/bounds: range checks, clamping and checked scalar conversions.
+ ~
+ ~  fitsInt/fitsUInt/fitsChar answer whether a longlong is inside the bounds
+ ~  of int, unsigned int and char from limits. clampInt/clampUInt/clampChar
+ ~  return the value folded into that target range. toInt/toUInt/toChar write
+ ~  a converted value into an output cell and answer true only when the value
+ ~  fits, otherwise they leave the cell untouched. between tests an inclusive
+ ~  range and clampRange folds a value into caller-provided bounds.
+ ~!
+
+#once
+
+#head "limits"
+
+bool fitsInt -> longlong v {
+    return v >= (longlong)INT_MIN && v <= (longlong)INT_MAX;
+}
+
+bool fitsUInt -> longlong v {
+    return v >= 0 && v <= (longlong)UINT_MAX;
+}
+
+bool fitsChar -> longlong v {
+    return v >= 0 && v <= (longlong)UCHAR_MAX;
+}
+
+int clampInt -> longlong v {
+    if v < (longlong)INT_MIN {
+        return INT_MIN;
+    }
+    if v > (longlong)INT_MAX {
+        return INT_MAX;
+    }
+    return (int)v;
+}
+
+utype int clampUInt -> longlong v {
+    if v < 0 {
+        return (utype int)0;
+    }
+    if v > (longlong)UINT_MAX {
+        return (utype int)UINT_MAX;
+    }
+    return (utype int)v;
+}
+
+char clampChar -> longlong v {
+    if v < 0 {
+        return (char)0;
+    }
+    if v > (longlong)UCHAR_MAX {
+        return (char)UCHAR_MAX;
+    }
+    return (char)v;
+}
+
+bool toInt -> longlong v, @int out {
+    if !fitsInt(v) {
+        return false;
+    }
+    $out = (int)v;
+    return true;
+}
+
+bool toUInt -> longlong v, @int out {
+    if !fitsUInt(v) {
+        return false;
+    }
+    $out = (int)v;
+    return true;
+}
+
+bool toChar -> longlong v, @char out {
+    if !fitsChar(v) {
+        return false;
+    }
+    $out = (char)v;
+    return true;
+}
+
+bool between -> longlong v, longlong low, longlong high {
+    return v >= low && v <= high;
+}
+
+longlong clampRange -> longlong v, longlong low, longlong high {
+    if v < low {
+        return low;
+    }
+    if v > high {
+        return high;
+    }
+    return v;
+}

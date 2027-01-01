@@ -1,0 +1,84 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/hashset: hash-based set of unique keys.
+ ~
+ ~  hashset(K) wraps hashmap(K, int) and keeps only the keys. It uses the
+ ~  same chained table, load limit and hash(K) requirement as hashmap: K must
+ ~  support B's `==` operator and a matching hash(K) overload.
+ ~
+ ~  has/add/remove manage membership, reserve grows the bucket table, and
+ ~  begin/stop expose hashset_iter(K) cursors in bucket-chain order. Order is
+ ~  unspecified, and structural changes invalidate existing iterators.
+ ~!
+
+#once
+
+#head "hashmap"
+
+introduce TYPENAME K {
+    type hashset_iter {
+        hashmap_iter(K, int) inner_iter;
+
+        bool valid {
+            return inner_iter.valid();
+        }
+
+        K key {
+            return inner_iter.key();
+        }
+
+        void next {
+            inner_iter.next();
+        }
+    };
+}
+
+introduce TYPENAME K {
+    type hashset {
+        hashmap(K, int) inner;
+
+        int length {
+            return inner.length();
+        }
+
+        bool empty {
+            return inner.empty();
+        }
+
+        int bucketCount {
+            return inner.bucketCount();
+        }
+
+        void clear {
+            inner.clear();
+        }
+
+        void reserve -> int n {
+            inner.reserve(n);
+        }
+
+        bool has -> K key {
+            return inner.has(key);
+        }
+
+        bool add -> K key {
+            return inner.add(key, 0);
+        }
+
+        bool remove -> K key {
+            return inner.remove(key);
+        }
+
+        hashset_iter(K) start {
+            hashset_iter(K) it;
+            it.inner_iter = inner.start();
+            return it;
+        }
+
+        hashset_iter(K) stop {
+            hashset_iter(K) it;
+            it.inner_iter = inner.stop();
+            return it;
+        }
+    };
+}

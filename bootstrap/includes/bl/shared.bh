@@ -1,0 +1,128 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/shared: reference-counted shared smart pointer.
+ ~
+ ~  shared(T) owns one T allocation plus a heap reference count. make(value)
+ ~  creates both; get/at/raw read the value, valid tests the handle and
+ ~  refCount reports the number of owners. copy() returns a new owner with
+ ~  the count increased, release drops one owner, reset replaces the owned
+ ~  pointer, and the destructor drops the final owner and releases the value
+ ~  and its count block. Use copy() rather than plain struct assignment when
+ ~  another owner is wanted.
+ ~!
+
+#once
+
+#head "exception"
+
+introduce TYPENAME T {
+    type shared {
+        @T p;
+        @int refs;
+
+        void make -> T value {
+            T proto;
+            int bytes = size proto;
+            if bytes < 1 {
+                bytes = 1;
+            }
+            @T np;
+            malloc(@np, bytes);
+            if np == null {
+                throw E_ALLOC;
+            }
+            @int nr;
+            malloc(@nr, 4);
+            if nr == null {
+                unlink(@np);
+                throw E_ALLOC;
+            }
+            $np = value;
+            $nr = 1;
+            p = np;
+            refs = nr;
+        }
+
+        destruct shared {
+            _drop();
+        }
+
+        void _drop {
+            if refs == null {
+                p = null;
+                end;
+            }
+            @int rp = refs;
+            int n = $rp;
+            n = n - 1;
+            $rp = n;
+            if n <= 0 {
+                if p != null {
+                    @T oldp = p;
+                    unlink(@oldp);
+                }
+                @int oldr = refs;
+                unlink(@oldr);
+            }
+            p = null;
+            refs = null;
+        }
+
+        bool valid {
+            return p != null && refs != null;
+        }
+
+        int refCount {
+            if refs == null {
+                return 0;
+            }
+            @int rp = refs;
+            return $rp;
+        }
+
+        T get {
+            @T q = p;
+            return $q;
+        }
+
+        @T at {
+            @T q = p;
+            return q;
+        }
+
+        @T raw {
+            @T q = p;
+            return q;
+        }
+
+        void copyFrom -> @shared(T) other {
+            p = other.p;
+            refs = other.refs;
+            if refs != null {
+                @int rp = refs;
+                $rp = $rp + 1;
+            }
+        }
+
+        void reset -> @T ptr {
+            _drop();
+            if ptr == null {
+                end;
+            }
+            @int nr;
+            malloc(@nr, 4);
+            if nr == null {
+                @T oldp = ptr;
+                unlink(@oldp);
+                throw E_ALLOC;
+            }
+            $nr = 1;
+            p = ptr;
+            refs = nr;
+        }
+
+        void release {
+            _drop();
+        }
+    };
+}

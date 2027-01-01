@@ -1,0 +1,1462 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/random: pseudo-random engines, entropy and distributions.
+ ~
+ ~  random is a xorshift64* engine with convenient range and normal helpers.
+ ~  random_device reads the operating system's cryptographically strong RNG
+ ~  through BCryptGenRandom and seed_seq mixes several seeds together.
+ ~
+ ~  The distribution objects in this header hold their parameters and sampling
+ ~  state in ordinary structs. Their next method takes the engine to draw from.
+ ~  All distributions use rejection sampling where the naive modulo or
+ ~  truncation formula would be biased.
+ ~!
+
+#once
+
+#bto -system kernel32
+#bto -system bcrypt
+
+#head "vector"
+#head "bmath"
+#head "mathconst"
+
+local utype longlong _rng_mix64 -> utype longlong z {
+    z = (z ^ (z >> 30)) * (utype longlong)0xbf58476d1ce4e5b9;
+    z = (z ^ (z >> 27)) * (utype longlong)0x94d049bb133111eb;
+    return z ^ (z >> 31);
+}
+
+local utype longlong _rng_splitmix64 -> utype longlong z {
+    z = z + (utype longlong)0x9e3779b97f4a7c15;
+    return _rng_mix64(z);
+}
+
+local utype longlong _rng_auto_seed {
+    longlong rng_cnt = 0;
+    QueryPerformanceCounter(@rng_cnt);
+    utype longlong rng_s = (utype longlong)rng_cnt;
+    rng_s = rng_s ^ ((utype longlong)GetTickCount64() << 17);
+    rng_s = rng_s ^ ((utype longlong)GetCurrentProcessId() << 33);
+    rng_s = rng_s ^ (utype longlong)GetCurrentThreadId();
+    rng_s = _rng_mix64(rng_s);
+    if rng_s == 0 {
+        rng_s = (utype longlong)0x9e3779b97f4a7c15;
+    }
+    return rng_s;
+}
+
+type seed_seq {
+    vector(utype longlong) vals;
+
+    void add -> utype longlong value {
+        vals.add(value);
+    }
+
+    void generate -> @longlong dst, int amount {
+        utype longlong rng_h = (utype longlong)0x9e3779b97f4a7c15 ^ (utype longlong)vals.len;
+        int rng_i = 0;
+        while rng_i < vals.len {
+            utype longlong rng_v = vals.get(rng_i);
+            rng_h = _rng_mix64(rng_h ^ rng_v);
+            rng_i = rng_i + 1;
+        }
+        int rng_j = 0;
+        while rng_j < amount {
+            rng_h = _rng_mix64(rng_h + (utype longlong)0x9e3779b97f4a7c15);
+            dst[rng_j] = (longlong)rng_h;
+            rng_j = rng_j + 1;
+        }
+    }
+};
+
+type random {
+    utype longlong state;
+
+    init random {
+        state = _rng_auto_seed();
+    }
+
+    init random -> int seedValue {
+        seed((utype longlong)seedValue);
+    }
+
+    void seed -> utype longlong s {
+        utype longlong rng_n = _rng_splitmix64(s);
+        if rng_n == 0 {
+            rng_n = (utype longlong)0x9e3779b97f4a7c15;
+        }
+        state = rng_n;
+    }
+
+    void seedSeq -> @seed_seq seq {
+        if seq == null {
+            end;
+        }
+        @longlong rng_vals;
+        malloc(@rng_vals, 64);
+        if rng_vals == null {
+            end;
+        }
+        seq.generate(rng_vals, 8);
+        utype longlong rng_s = 0;
+        int rng_i = 0;
+        while rng_i < 8 {
+            rng_s = rng_s ^ (utype longlong)rng_vals[rng_i];
+            rng_i = rng_i + 1;
+        }
+        seed(rng_s);
+        unlink(@rng_vals);
+    }
+
+    utype longlong nextUInt64 {
+        utype longlong rng_s = _rng_step(state);
+        state = rng_s;
+        return _rng_output(rng_s);
+    }
+
+    utype int nextUInt32 {
+        utype longlong rng_x = nextUInt64();
+        return _rng_to_u32(rng_x);
+    }
+
+    float nextFloat {
+        utype longlong rng_x = nextUInt64();
+        return _rng_to_unit(rng_x);
+    }
+
+    bool nextBool {
+        utype longlong rng_x = nextUInt64();
+        return _rng_bit(rng_x);
+    }
+
+    bool chance -> float probability {
+        if probability <= 0.0 {
+            return false;
+        }
+        if probability >= 1.0 {
+            return true;
+        }
+        if nextFloat() < probability {
+            return true;
+        }
+        return false;
+    }
+
+    int rangeInt -> int low, int high {
+        longlong rng_v = rangeLong((longlong)low, (longlong)high);
+        return (int)rng_v;
+    }
+
+    longlong rangeLong -> longlong low, longlong high {
+        if low >= high {
+            return low;
+        }
+        utype longlong rng_span = _rng_span64(low, high);
+        utype longlong rng_th = _rng_threshold64(rng_span);
+        while true {
+            utype longlong rng_x = nextUInt64();
+            if _rng_ge64(rng_x, rng_th) {
+                utype longlong rng_r = _rng_mod64(rng_x, rng_span);
+                return _rng_add_low64(low, rng_r);
+            }
+        }
+        return low;
+    }
+
+    float rangeFloat -> float low, float high {
+        if low >= high {
+            return low;
+        }
+        return low + (high - low) * nextFloat();
+    }
+
+    float normal -> float mean, float stddev {
+        if stddev <= 0.0 {
+            return mean;
+        }
+        float rng_u = nextFloat();
+        while rng_u == 0.0 {
+            rng_u = nextFloat();
+        }
+        float rng_v = nextFloat();
+        float rng_r = sqrt(-2.0 * log(rng_u));
+        return mean + stddev * rng_r * cos(MATH_TAU * rng_v);
+    }
+
+    void discard -> longlong steps {
+        longlong rng_i = 0;
+        while rng_i < steps {
+            utype longlong rng_x = nextUInt64();
+            rng_i = rng_i + 1;
+        }
+    }
+};
+
+local utype longlong _rng_step -> utype longlong rng_x {
+    rng_x = rng_x ^ (rng_x >> 12);
+    rng_x = rng_x ^ (rng_x << 25);
+    rng_x = rng_x ^ (rng_x >> 27);
+    return rng_x;
+}
+
+local utype longlong _rng_output -> utype longlong rng_x {
+    return rng_x * (utype longlong)2685821657736338717;
+}
+
+local bool _rng_bit -> utype longlong rng_x {
+    return (rng_x & (utype longlong)1) != 0;
+}
+
+local utype int _rng_to_u32 -> utype longlong x {
+    return (utype int)(x >> 32);
+}
+
+local float _rng_to_unit -> utype longlong x {
+    x = x >> 11;
+    return (float)x * (1.0 / 9007199254740992.0);
+}
+
+local float _rng_normal_from_units -> float u1, float u2 {
+    return sqrt(-2.0 * log(u1)) * cos(MATH_TAU * u2);
+}
+
+local utype longlong _rng_span64 -> longlong low, longlong high {
+    return (utype longlong)high - (utype longlong)low;
+}
+
+local utype longlong _rng_threshold64 -> utype longlong span {
+    return ((utype longlong)0 - span) % span;
+}
+
+local bool _rng_ge64 -> utype longlong a, utype longlong b {
+    return a >= b;
+}
+
+local utype longlong _rng_mod64 -> utype longlong x, utype longlong span {
+    return x % span;
+}
+
+local longlong _rng_add_low64 -> longlong low, utype longlong offset {
+    return (longlong)((utype longlong)low + offset);
+}
+
+local utype int _rng_bytes32 -> @char p {
+    utype int rng_v = (utype int)((int)p[0] & 255);
+    rng_v = rng_v | ((utype int)((int)p[1] & 255) << 8);
+    rng_v = rng_v | ((utype int)((int)p[2] & 255) << 16);
+    rng_v = rng_v | ((utype int)((int)p[3] & 255) << 24);
+    return rng_v;
+}
+
+local utype longlong _rng_cat64 -> utype int lo, utype int hi {
+    return ((utype longlong)hi << 32) | (utype longlong)lo;
+}
+
+type random_device {
+    bool ok;
+
+    init random_device {
+        ok = true;
+    }
+
+    utype int next {
+        char rnd_b[4];
+        @char rnd_p = (@char)rnd_b;
+        @void rnd_alg = null;
+        int rnd_r = BCryptGenRandom(rnd_alg, rnd_p, (utype int)4, (utype int)2);
+        if rnd_r != 0 {
+            ok = false;
+            return (utype int)0;
+        }
+        return _rng_bytes32(rnd_p);
+    }
+
+    utype longlong nextUInt64 {
+        utype int rnd_lo = next();
+        utype int rnd_hi = next();
+        return _rng_cat64(rnd_lo, rnd_hi);
+    }
+
+    float entropy {
+        return 32.0;
+    }
+};
+
+local utype int _rnd_mt32_seedword -> utype int prev, int i {
+    utype int rnd_v = prev ^ (prev >> 30);
+    utype longlong rnd_p = (utype longlong)1812433253 * (utype longlong)rnd_v;
+    rnd_p = rnd_p + (utype longlong)i;
+    return (utype int)rnd_p;
+}
+
+local utype int _rnd_mt32_twist -> utype int x0, utype int x1, utype int x2 {
+    utype int rnd_y = (x0 & (utype int)0x80000000) | (x1 & (utype int)0x7fffffff);
+    utype int rnd_z = x2 ^ (rnd_y >> 1);
+    if (rnd_y & (utype int)1) != 0 {
+        rnd_z = rnd_z ^ (utype int)0x9908b0df;
+    }
+    return rnd_z;
+}
+
+local utype int _rnd_mt32_temper -> utype int rnd_y {
+    rnd_y = rnd_y ^ (rnd_y >> 11);
+    rnd_y = rnd_y ^ ((rnd_y << 7) & (utype int)0x9d2c5680);
+    rnd_y = rnd_y ^ ((rnd_y << 15) & (utype int)0xefc60000);
+    rnd_y = rnd_y ^ (rnd_y >> 18);
+    return rnd_y;
+}
+
+type mt19937 {
+    utype int state[624];
+    int pos;
+    bool seeded;
+
+    init mt19937 -> int seedValue {
+        seed((utype longlong)seedValue);
+    }
+
+    void seed -> utype longlong s {
+        state[0] = (utype int)s;
+        utype int rnd_prev = state[0];
+        int rnd_i = 1;
+        while rnd_i < 624 {
+            rnd_prev = _rnd_mt32_seedword(rnd_prev, rnd_i);
+            state[rnd_i] = rnd_prev;
+            rnd_i = rnd_i + 1;
+        }
+        pos = 624;
+        seeded = true;
+    }
+
+    void seedSeq -> @seed_seq seq {
+        if seq == null {
+            end;
+        }
+        @longlong rnd_vals;
+        malloc(@rnd_vals, 64);
+        if rnd_vals == null {
+            end;
+        }
+        seq.generate(rnd_vals, 8);
+        utype longlong rnd_s = 0;
+        int rnd_i = 0;
+        while rnd_i < 8 {
+            rnd_s = rnd_s ^ (utype longlong)rnd_vals[rnd_i];
+            rnd_i = rnd_i + 1;
+        }
+        seed(rnd_s);
+        unlink(@rnd_vals);
+    }
+
+    void twist {
+        int rnd_i = 0;
+        while rnd_i < 624 {
+            int rnd_j = rnd_i + 1;
+            if rnd_j >= 624 {
+                rnd_j = 0;
+            }
+            int rnd_k = rnd_i + 397;
+            if rnd_k >= 624 {
+                rnd_k = rnd_k - 624;
+            }
+            state[rnd_i] = _rnd_mt32_twist(state[rnd_i], state[rnd_j], state[rnd_k]);
+            rnd_i = rnd_i + 1;
+        }
+        pos = 0;
+    }
+
+    utype int nextUInt32 {
+        if !seeded {
+            seed(_rng_auto_seed());
+        }
+        if pos >= 624 {
+            twist();
+        }
+        utype int rnd_y = state[pos];
+        pos = pos + 1;
+        return _rnd_mt32_temper(rnd_y);
+    }
+
+    utype longlong nextUInt64 {
+        utype int rnd_lo = nextUInt32();
+        utype int rnd_hi = nextUInt32();
+        return _rng_cat64(rnd_lo, rnd_hi);
+    }
+
+    void discard -> longlong steps {
+        longlong rnd_i = 0;
+        while rnd_i < steps {
+            utype int rnd_x = nextUInt32();
+            rnd_i = rnd_i + 1;
+        }
+    }
+};
+
+local utype longlong _rnd_mt64_seedword -> utype longlong prev, int i {
+    utype longlong rnd_v = prev ^ (prev >> 62);
+    rnd_v = rnd_v * (utype longlong)6364136223846793005;
+    rnd_v = rnd_v + (utype longlong)i;
+    return rnd_v;
+}
+
+local utype longlong _rnd_mt64_twist -> utype longlong x0, utype longlong x1, utype longlong x2 {
+    utype longlong rnd_y = (x0 & (utype longlong)0xffffffff80000000) |
+                           (x1 & (utype longlong)0x000000007fffffff);
+    utype longlong rnd_z = x2 ^ (rnd_y >> 1);
+    if (rnd_y & (utype longlong)1) != 0 {
+        rnd_z = rnd_z ^ (utype longlong)0xb5026f5aa96619e9;
+    }
+    return rnd_z;
+}
+
+local utype longlong _rnd_mt64_temper -> utype longlong rnd_y {
+    rnd_y = rnd_y ^ ((rnd_y >> 29) & (utype longlong)0x5555555555555555);
+    rnd_y = rnd_y ^ ((rnd_y << 17) & (utype longlong)0x71d67fffeda60000);
+    rnd_y = rnd_y ^ ((rnd_y << 37) & (utype longlong)0xfff7eee000000000);
+    rnd_y = rnd_y ^ (rnd_y >> 43);
+    return rnd_y;
+}
+
+type mt19937_64 {
+    utype longlong state[312];
+    int pos;
+    bool seeded;
+
+    init mt19937_64 -> int seedValue {
+        seed((utype longlong)seedValue);
+    }
+
+    void seed -> utype longlong s {
+        state[0] = s;
+        utype longlong rnd_prev = s;
+        int rnd_i = 1;
+        while rnd_i < 312 {
+            rnd_prev = _rnd_mt64_seedword(rnd_prev, rnd_i);
+            state[rnd_i] = rnd_prev;
+            rnd_i = rnd_i + 1;
+        }
+        pos = 312;
+        seeded = true;
+    }
+
+    void seedSeq -> @seed_seq seq {
+        if seq == null {
+            end;
+        }
+        @longlong rnd_vals;
+        malloc(@rnd_vals, 64);
+        if rnd_vals == null {
+            end;
+        }
+        seq.generate(rnd_vals, 8);
+        utype longlong rnd_s = 0;
+        int rnd_i = 0;
+        while rnd_i < 8 {
+            rnd_s = rnd_s ^ (utype longlong)rnd_vals[rnd_i];
+            rnd_i = rnd_i + 1;
+        }
+        seed(rnd_s);
+        unlink(@rnd_vals);
+    }
+
+    void twist {
+        int rnd_i = 0;
+        while rnd_i < 312 {
+            int rnd_j = rnd_i + 1;
+            if rnd_j >= 312 {
+                rnd_j = 0;
+            }
+            int rnd_k = rnd_i + 156;
+            if rnd_k >= 312 {
+                rnd_k = rnd_k - 312;
+            }
+            state[rnd_i] = _rnd_mt64_twist(state[rnd_i], state[rnd_j], state[rnd_k]);
+            rnd_i = rnd_i + 1;
+        }
+        pos = 0;
+    }
+
+    utype longlong nextUInt64 {
+        if !seeded {
+            seed(_rng_auto_seed());
+        }
+        if pos >= 312 {
+            twist();
+        }
+        utype longlong rnd_y = state[pos];
+        pos = pos + 1;
+        return _rnd_mt64_temper(rnd_y);
+    }
+
+    utype int nextUInt32 {
+        utype longlong rnd_x = nextUInt64();
+        return _rng_to_u32(rnd_x);
+    }
+
+    void discard -> longlong steps {
+        longlong rnd_i = 0;
+        while rnd_i < steps {
+            utype longlong rnd_x = nextUInt64();
+            rnd_i = rnd_i + 1;
+        }
+    }
+};
+
+local utype int _rnd_lcg_next -> utype int state, utype int mult {
+    utype longlong rnd_p = (utype longlong)state * (utype longlong)mult;
+    return (utype int)(rnd_p % (utype longlong)2147483647);
+}
+
+local utype longlong _rnd_lcg_seed -> utype longlong s {
+    utype longlong rnd_v = s & (utype longlong)0x7fffffff;
+    if rnd_v == 0 || rnd_v == (utype longlong)2147483647 {
+        rnd_v = 1;
+    }
+    return rnd_v;
+}
+
+type minstd_rand0 {
+    utype int state;
+
+    init minstd_rand0 {
+        state = (utype int)_rnd_lcg_seed(_rng_auto_seed());
+    }
+
+    init minstd_rand0 -> int seedValue {
+        seed((utype longlong)seedValue);
+    }
+
+    void seed -> utype longlong s {
+        state = (utype int)_rnd_lcg_seed(s);
+    }
+
+    void seedSeq -> @seed_seq seq {
+        if seq == null {
+            end;
+        }
+        @longlong rnd_vals;
+        malloc(@rnd_vals, 64);
+        if rnd_vals == null {
+            end;
+        }
+        seq.generate(rnd_vals, 8);
+        utype longlong rnd_s = 0;
+        int rnd_i = 0;
+        while rnd_i < 8 {
+            rnd_s = rnd_s ^ (utype longlong)rnd_vals[rnd_i];
+            rnd_i = rnd_i + 1;
+        }
+        seed(rnd_s);
+        unlink(@rnd_vals);
+    }
+
+    utype int nextUInt32 {
+        state = _rnd_lcg_next(state, (utype int)16807);
+        return state;
+    }
+
+    utype longlong nextUInt64 {
+        utype int rnd_lo = nextUInt32();
+        utype int rnd_hi = nextUInt32();
+        return _rng_cat64(rnd_lo, rnd_hi);
+    }
+
+    void discard -> longlong steps {
+        longlong rnd_i = 0;
+        while rnd_i < steps {
+            utype int rnd_x = nextUInt32();
+            rnd_i = rnd_i + 1;
+        }
+    }
+};
+
+type minstd_rand {
+    utype int state;
+
+    init minstd_rand {
+        state = (utype int)_rnd_lcg_seed(_rng_auto_seed());
+    }
+
+    init minstd_rand -> int seedValue {
+        seed((utype longlong)seedValue);
+    }
+
+    void seed -> utype longlong s {
+        state = (utype int)_rnd_lcg_seed(s);
+    }
+
+    void seedSeq -> @seed_seq seq {
+        if seq == null {
+            end;
+        }
+        @longlong rnd_vals;
+        malloc(@rnd_vals, 64);
+        if rnd_vals == null {
+            end;
+        }
+        seq.generate(rnd_vals, 8);
+        utype longlong rnd_s = 0;
+        int rnd_i = 0;
+        while rnd_i < 8 {
+            rnd_s = rnd_s ^ (utype longlong)rnd_vals[rnd_i];
+            rnd_i = rnd_i + 1;
+        }
+        seed(rnd_s);
+        unlink(@rnd_vals);
+    }
+
+    utype int nextUInt32 {
+        state = _rnd_lcg_next(state, (utype int)48271);
+        return state;
+    }
+
+    utype longlong nextUInt64 {
+        utype int rnd_lo = nextUInt32();
+        utype int rnd_hi = nextUInt32();
+        return _rng_cat64(rnd_lo, rnd_hi);
+    }
+
+    void discard -> longlong steps {
+        longlong rnd_i = 0;
+        while rnd_i < steps {
+            utype int rnd_x = nextUInt32();
+            rnd_i = rnd_i + 1;
+        }
+    }
+};
+
+type knuth_b {
+    minstd_rand0 base;
+    utype int table[256];
+    utype int y;
+    bool seeded;
+
+    init knuth_b -> int seedValue {
+        seed((utype longlong)seedValue);
+    }
+
+    void seed -> utype longlong s {
+        base.seed(s);
+        int kb_i = 0;
+        while kb_i < 256 {
+            table[kb_i] = base.nextUInt32();
+            kb_i = kb_i + 1;
+        }
+        y = base.nextUInt32();
+        seeded = true;
+    }
+
+    void seedSeq -> @seed_seq seq {
+        base.seedSeq(seq);
+        int kb_i = 0;
+        while kb_i < 256 {
+            table[kb_i] = base.nextUInt32();
+            kb_i = kb_i + 1;
+        }
+        y = base.nextUInt32();
+        seeded = true;
+    }
+
+    utype int nextUInt32 {
+        if !seeded {
+            seed(_rng_auto_seed());
+        }
+        float kb_ratio = (float)((longlong)y - 1) / 2147483646.0;
+        int kb_j = (int)(kb_ratio * 256.0);
+        if kb_j < 0 {
+            kb_j = 0;
+        }
+        if kb_j > 255 {
+            kb_j = 255;
+        }
+        y = table[kb_j];
+        table[kb_j] = base.nextUInt32();
+        return y;
+    }
+
+    utype longlong nextUInt64 {
+        utype int kb_lo = nextUInt32();
+        utype int kb_hi = nextUInt32();
+        return _rng_cat64(kb_lo, kb_hi);
+    }
+
+    void discard -> longlong steps {
+        longlong kb_i = 0;
+        while kb_i < steps {
+            utype int kb_x = nextUInt32();
+            kb_i = kb_i + 1;
+        }
+    }
+};
+
+local utype longlong _rnd_swc_lcg_seed -> utype longlong s {
+    if s == 0 {
+        return (utype longlong)19780503;
+    }
+    return s % (utype longlong)2147483563;
+}
+
+local utype longlong _rnd_swc_lcg -> utype longlong x {
+    return (x * (utype longlong)40014) % (utype longlong)2147483563;
+}
+
+local utype longlong _rnd_swc48_pack -> utype longlong lo, utype longlong hi {
+    utype longlong rnd_v = (hi << 32) + lo;
+    return rnd_v & (utype longlong)281474976710655;
+}
+
+type ranlux24_base {
+    utype int state[24];
+    int carry;
+    int p;
+    bool seeded;
+
+    init ranlux24_base -> int seedValue {
+        seed((utype longlong)seedValue);
+    }
+
+    void seed -> utype longlong s {
+        utype longlong rlx_lcg = _rnd_swc_lcg_seed(s);
+        int rlx_i = 0;
+        while rlx_i < 24 {
+            rlx_lcg = _rnd_swc_lcg(rlx_lcg);
+            state[rlx_i] = (utype int)(rlx_lcg & (utype longlong)0xffffff);
+            rlx_i = rlx_i + 1;
+        }
+        if state[23] == 0 {
+            carry = 1;
+        } else {
+            carry = 0;
+        }
+        p = 0;
+        seeded = true;
+    }
+
+    void seedSeq -> @seed_seq seq {
+        if seq == null {
+            end;
+        }
+        @longlong rlx_vals;
+        malloc(@rlx_vals, 64);
+        if rlx_vals == null {
+            end;
+        }
+        seq.generate(rlx_vals, 8);
+        utype longlong rlx_s = 0;
+        int rlx_i = 0;
+        while rlx_i < 8 {
+            rlx_s = rlx_s ^ (utype longlong)rlx_vals[rlx_i];
+            rlx_i = rlx_i + 1;
+        }
+        seed(rlx_s);
+        unlink(@rlx_vals);
+    }
+
+    utype int nextUInt32 {
+        if !seeded {
+            seed(_rng_auto_seed());
+        }
+        int rlx_ps = p - 10;
+        if rlx_ps < 0 {
+            rlx_ps = rlx_ps + 24;
+        }
+        utype int rlx_sum = state[p] + (utype int)carry;
+        utype int rlx_xi;
+        if state[rlx_ps] >= rlx_sum {
+            rlx_xi = state[rlx_ps] - rlx_sum;
+            carry = 0;
+        } else {
+            rlx_xi = (utype int)16777216 - state[p] - (utype int)carry + state[rlx_ps];
+            carry = 1;
+        }
+        state[p] = rlx_xi;
+        p = p + 1;
+        if p >= 24 {
+            p = 0;
+        }
+        return rlx_xi;
+    }
+
+    utype longlong nextUInt64 {
+        utype int rlx_lo = nextUInt32();
+        utype int rlx_hi = nextUInt32();
+        return _rng_cat64(rlx_lo, rlx_hi);
+    }
+
+    void discard -> longlong steps {
+        longlong rlx_i = 0;
+        while rlx_i < steps {
+            utype int rlx_x = nextUInt32();
+            rlx_i = rlx_i + 1;
+        }
+    }
+};
+
+type ranlux48_base {
+    utype longlong state[12];
+    int carry;
+    int p;
+    bool seeded;
+
+    init ranlux48_base -> int seedValue {
+        seed((utype longlong)seedValue);
+    }
+
+    void seed -> utype longlong s {
+        utype longlong rlx_lcg = _rnd_swc_lcg_seed(s);
+        int rlx_i = 0;
+        while rlx_i < 12 {
+            rlx_lcg = _rnd_swc_lcg(rlx_lcg);
+            utype longlong rlx_lo = rlx_lcg;
+            rlx_lcg = _rnd_swc_lcg(rlx_lcg);
+            utype longlong rlx_hi = rlx_lcg;
+            state[rlx_i] = _rnd_swc48_pack(rlx_lo, rlx_hi);
+            rlx_i = rlx_i + 1;
+        }
+        if state[11] == 0 {
+            carry = 1;
+        } else {
+            carry = 0;
+        }
+        p = 0;
+        seeded = true;
+    }
+
+    void seedSeq -> @seed_seq seq {
+        if seq == null {
+            end;
+        }
+        @longlong rlx_vals;
+        malloc(@rlx_vals, 64);
+        if rlx_vals == null {
+            end;
+        }
+        seq.generate(rlx_vals, 8);
+        utype longlong rlx_s = 0;
+        int rlx_i = 0;
+        while rlx_i < 8 {
+            rlx_s = rlx_s ^ (utype longlong)rlx_vals[rlx_i];
+            rlx_i = rlx_i + 1;
+        }
+        seed(rlx_s);
+        unlink(@rlx_vals);
+    }
+
+    utype longlong nextUInt64 {
+        if !seeded {
+            seed(_rng_auto_seed());
+        }
+        int rlx_ps = p - 5;
+        if rlx_ps < 0 {
+            rlx_ps = rlx_ps + 12;
+        }
+        utype longlong rlx_sum = state[p] + (utype longlong)carry;
+        utype longlong rlx_xi;
+        if state[rlx_ps] >= rlx_sum {
+            rlx_xi = state[rlx_ps] - rlx_sum;
+            carry = 0;
+        } else {
+            rlx_xi = (utype longlong)281474976710656 - state[p] - (utype longlong)carry + state[rlx_ps];
+            carry = 1;
+        }
+        state[p] = rlx_xi;
+        p = p + 1;
+        if p >= 12 {
+            p = 0;
+        }
+        return rlx_xi;
+    }
+
+    utype int nextUInt32 {
+        return _rng_to_u32(nextUInt64());
+    }
+
+    void discard -> longlong steps {
+        longlong rlx_i = 0;
+        while rlx_i < steps {
+            utype longlong rlx_x = nextUInt64();
+            rlx_i = rlx_i + 1;
+        }
+    }
+};
+
+type ranlux24 {
+    ranlux24_base base;
+    int n;
+    bool seeded;
+
+    init ranlux24 -> int seedValue {
+        seed((utype longlong)seedValue);
+    }
+
+    void seed -> utype longlong s {
+        base.seed(s);
+        n = 0;
+        seeded = true;
+    }
+
+    void seedSeq -> @seed_seq seq {
+        base.seedSeq(seq);
+        n = 0;
+        seeded = true;
+    }
+
+    utype int nextUInt32 {
+        if !seeded {
+            seed(_rng_auto_seed());
+        }
+        if n >= 23 {
+            base.discard((longlong)(223 - n));
+            n = 0;
+        }
+        n = n + 1;
+        return base.nextUInt32();
+    }
+
+    utype longlong nextUInt64 {
+        utype int rlx_lo = nextUInt32();
+        utype int rlx_hi = nextUInt32();
+        return _rng_cat64(rlx_lo, rlx_hi);
+    }
+
+    void discard -> longlong steps {
+        longlong rlx_i = 0;
+        while rlx_i < steps {
+            utype int rlx_x = nextUInt32();
+            rlx_i = rlx_i + 1;
+        }
+    }
+};
+
+type ranlux48 {
+    ranlux48_base base;
+    int n;
+    bool seeded;
+
+    init ranlux48 -> int seedValue {
+        seed((utype longlong)seedValue);
+    }
+
+    void seed -> utype longlong s {
+        base.seed(s);
+        n = 0;
+        seeded = true;
+    }
+
+    void seedSeq -> @seed_seq seq {
+        base.seedSeq(seq);
+        n = 0;
+        seeded = true;
+    }
+
+    utype longlong nextUInt64 {
+        if !seeded {
+            seed(_rng_auto_seed());
+        }
+        if n >= 11 {
+            base.discard((longlong)(389 - n));
+            n = 0;
+        }
+        n = n + 1;
+        return base.nextUInt64();
+    }
+
+    utype int nextUInt32 {
+        return _rng_to_u32(nextUInt64());
+    }
+
+    void discard -> longlong steps {
+        longlong rlx_i = 0;
+        while rlx_i < steps {
+            utype longlong rlx_x = nextUInt64();
+            rlx_i = rlx_i + 1;
+        }
+    }
+};
+
+introduce TYPENAME G {
+type uniformintdist {
+    longlong low;
+    longlong high;
+
+    void set -> longlong lo, longlong hi {
+        low = lo;
+        high = hi;
+    }
+
+    longlong next -> @G r {
+        if low >= high {
+            return low;
+        }
+        utype longlong ui_span = _rng_span64(low, high);
+        utype longlong ui_th = _rng_threshold64(ui_span);
+        while true {
+            utype longlong ui_x = r.nextUInt64();
+            if _rng_ge64(ui_x, ui_th) {
+                return _rng_add_low64(low, _rng_mod64(ui_x, ui_span));
+            }
+        }
+        return low;
+    }
+};
+
+type uniformrealdist {
+    float low;
+    float high;
+
+    void set -> float lo, float hi {
+        low = lo;
+        high = hi;
+    }
+
+    float next -> @G r {
+        if low >= high {
+            return low;
+        }
+        return low + (high - low) * _rng_to_unit(r.nextUInt64());
+    }
+};
+
+type bernoullidist {
+    float probability;
+
+    void set -> float p {
+        probability = p;
+    }
+
+    bool next -> @G r {
+        if probability <= 0.0 {
+            return false;
+        }
+        if probability >= 1.0 {
+            return true;
+        }
+        return _rng_to_unit(r.nextUInt64()) < probability;
+    }
+};
+
+type binomialdist {
+    int trials;
+    float probability;
+
+    void set -> int n, float p {
+        trials = n;
+        probability = p;
+    }
+
+    int next -> @G r {
+        int bi_i = 0;
+        int bi_ok = 0;
+        while bi_i < trials {
+            if _rng_to_unit(r.nextUInt64()) < probability {
+                bi_ok = bi_ok + 1;
+            }
+            bi_i = bi_i + 1;
+        }
+        return bi_ok;
+    }
+};
+
+type negativebinomialdist {
+    int successes;
+    float probability;
+
+    void set -> int k, float p {
+        successes = k;
+        probability = p;
+    }
+
+    int next -> @G r {
+        int nb_fail = 0;
+        int nb_ok = 0;
+        while nb_ok < successes {
+            if _rng_to_unit(r.nextUInt64()) < probability {
+                nb_ok = nb_ok + 1;
+            } else {
+                nb_fail = nb_fail + 1;
+            }
+        }
+        return nb_fail;
+    }
+};
+
+type geometricdist {
+    float probability;
+
+    void set -> float p {
+        probability = p;
+    }
+
+    int next -> @G r {
+        if probability <= 0.0 || probability >= 1.0 {
+            return 0;
+        }
+        float ge_u = _rng_to_unit(r.nextUInt64());
+        if ge_u == 0.0 {
+            return 0;
+        }
+        float ge_v = log(1.0 - ge_u) / log(1.0 - probability);
+        int ge_k = (int)ge_v;
+        if ge_k < 0 {
+            ge_k = 0;
+        }
+        return ge_k;
+    }
+};
+
+type poissondist {
+    float mean;
+
+    void set -> float m {
+        mean = m;
+    }
+
+    int next -> @G r {
+        if mean <= 0.0 {
+            return 0;
+        }
+        float po_l = exp(-mean);
+        float po_p = 1.0;
+        int po_k = 0;
+        while true {
+            po_p = po_p * _rng_to_unit(r.nextUInt64());
+            if po_p <= po_l {
+                return po_k;
+            }
+            po_k = po_k + 1;
+        }
+        return po_k;
+    }
+};
+
+type exponentialdist {
+    float lambda;
+
+    void set -> float l {
+        lambda = l;
+    }
+
+    float next -> @G r {
+        float ex_u = _rng_to_unit(r.nextUInt64());
+        return -log(1.0 - ex_u) / lambda;
+    }
+};
+
+type gammadist {
+    float shape;
+    float scale;
+
+    void set -> float sh, float sc {
+        shape = sh;
+        scale = sc;
+    }
+
+    float next -> @G r {
+        float ga_a = shape;
+        float ga_boost = 1.0;
+        if ga_a < 1.0 {
+            float ga_boost_u = _rng_to_unit(r.nextUInt64());
+            while ga_boost_u == 0.0 {
+                ga_boost_u = _rng_to_unit(r.nextUInt64());
+            }
+            ga_boost = pow(ga_boost_u, 1.0 / ga_a);
+            ga_a = ga_a + 1.0;
+        }
+        float ga_d = ga_a - 1.0 / 3.0;
+        float ga_c = 1.0 / sqrt(9.0 * ga_d);
+        while true {
+            float ga_n1 = _rng_to_unit(r.nextUInt64());
+            while ga_n1 == 0.0 {
+                ga_n1 = _rng_to_unit(r.nextUInt64());
+            }
+            float ga_n2 = _rng_to_unit(r.nextUInt64());
+            float ga_x = _rng_normal_from_units(ga_n1, ga_n2);
+            float ga_v = 1.0 + ga_c * ga_x;
+            if ga_v > 0.0 {
+                ga_v = ga_v * ga_v * ga_v;
+                float ga_u = _rng_to_unit(r.nextUInt64());
+                float ga_x2 = ga_x * ga_x;
+                if ga_u < 1.0 - 0.0331 * ga_x2 * ga_x2 {
+                    return ga_d * ga_v * ga_boost * scale;
+                }
+                if log(ga_u) < 0.5 * ga_x2 + ga_d * (1.0 - ga_v + log(ga_v)) {
+                    return ga_d * ga_v * ga_boost * scale;
+                }
+            }
+        }
+        return 0.0;
+    }
+};
+
+type weibulldist {
+    float shape;
+    float scale;
+
+    void set -> float sh, float sc {
+        shape = sh;
+        scale = sc;
+    }
+
+    float next -> @G r {
+        float we_u = _rng_to_unit(r.nextUInt64());
+        while we_u == 0.0 {
+            we_u = _rng_to_unit(r.nextUInt64());
+        }
+        return scale * pow(-log(we_u), 1.0 / shape);
+    }
+};
+
+type extremevaluedist {
+    float location;
+    float scale;
+
+    void set -> float loc, float sc {
+        location = loc;
+        scale = sc;
+    }
+
+    float next -> @G r {
+        float ev_u = _rng_to_unit(r.nextUInt64());
+        while ev_u == 0.0 {
+            ev_u = _rng_to_unit(r.nextUInt64());
+        }
+        return location - scale * log(-log(ev_u));
+    }
+};
+
+type normaldist {
+    float mean;
+    float stddev;
+
+    void set -> float m, float sd {
+        mean = m;
+        stddev = sd;
+    }
+
+    float next -> @G r {
+        if stddev <= 0.0 {
+            return mean;
+        }
+        float nd_u1 = _rng_to_unit(r.nextUInt64());
+        while nd_u1 == 0.0 {
+            nd_u1 = _rng_to_unit(r.nextUInt64());
+        }
+        float nd_u2 = _rng_to_unit(r.nextUInt64());
+        return mean + stddev * _rng_normal_from_units(nd_u1, nd_u2);
+    }
+};
+
+type lognormaldist {
+    float mean;
+    float stddev;
+
+    void set -> float m, float sd {
+        mean = m;
+        stddev = sd;
+    }
+
+    float next -> @G r {
+        if stddev <= 0.0 {
+            return exp(mean);
+        }
+        float ln_u1 = _rng_to_unit(r.nextUInt64());
+        while ln_u1 == 0.0 {
+            ln_u1 = _rng_to_unit(r.nextUInt64());
+        }
+        float ln_u2 = _rng_to_unit(r.nextUInt64());
+        return exp(mean + stddev * _rng_normal_from_units(ln_u1, ln_u2));
+    }
+};
+
+type chisquareddist {
+    float degrees;
+
+    void set -> float df {
+        degrees = df;
+    }
+
+    float next -> @G r {
+        gammadist(G) chi_gd;
+        chi_gd.shape = degrees * 0.5;
+        chi_gd.scale = 2.0;
+        return chi_gd.next(r);
+    }
+};
+
+type cauchydist {
+    float location;
+    float scale;
+
+    void set -> float loc, float sc {
+        location = loc;
+        scale = sc;
+    }
+
+    float next -> @G r {
+        float ca_u = _rng_to_unit(r.nextUInt64());
+        return location + scale * tan(MATH_PI * (ca_u - 0.5));
+    }
+};
+
+type fisherfdist {
+    float df1;
+    float df2;
+
+    void set -> float d1, float d2 {
+        df1 = d1;
+        df2 = d2;
+    }
+
+    float next -> @G r {
+        chisquareddist(G) fi_a;
+        fi_a.degrees = df1;
+        chisquareddist(G) fi_b;
+        fi_b.degrees = df2;
+        float fi_x = fi_a.next(r) / df1;
+        float fi_y = fi_b.next(r) / df2;
+        return fi_x / fi_y;
+    }
+};
+
+type studenttdist {
+    float degrees;
+
+    void set -> float df {
+        degrees = df;
+    }
+
+    float next -> @G r {
+        normaldist(G) st_nd;
+        st_nd.mean = 0.0;
+        st_nd.stddev = 1.0;
+        float st_z = st_nd.next(r);
+        chisquareddist(G) st_chi;
+        st_chi.degrees = degrees;
+        float st_c = st_chi.next(r);
+        return st_z / sqrt(st_c / degrees);
+    }
+};
+
+type discretedist {
+    vector(float) weights;
+
+    void set -> vector(float) w {
+        weights = w;
+    }
+
+    int next -> @G r {
+        float di_total = 0.0;
+        int di_i = 0;
+        while di_i < weights.len {
+            di_total = di_total + weights.get(di_i);
+            di_i = di_i + 1;
+        }
+        if di_total <= 0.0 {
+            return -1;
+        }
+        float di_u = _rng_to_unit(r.nextUInt64()) * di_total;
+        float di_acc = 0.0;
+        di_i = 0;
+        while di_i < weights.len {
+            di_acc = di_acc + weights.get(di_i);
+            if di_u < di_acc {
+                return di_i;
+            }
+            di_i = di_i + 1;
+        }
+        return weights.len - 1;
+    }
+};
+
+type piecewiseconstantdist {
+    vector(float) boundaries;
+    vector(float) weights;
+
+    void set -> vector(float) b, vector(float) w {
+        boundaries = b;
+        weights = w;
+    }
+
+    float next -> @G r {
+        float pc_total = 0.0;
+        int pc_i = 0;
+        while pc_i < weights.len {
+            float pc_w = weights.get(pc_i);
+            if pc_w > 0.0 {
+                pc_total = pc_total + pc_w;
+            }
+            pc_i = pc_i + 1;
+        }
+        if pc_total <= 0.0 || boundaries.len < 2 {
+            return boundaries.get(0);
+        }
+        float pc_u = _rng_to_unit(r.nextUInt64()) * pc_total;
+        float pc_acc = 0.0;
+        pc_i = 0;
+        while pc_i < weights.len {
+            float pc_w2 = weights.get(pc_i);
+            if pc_w2 > 0.0 {
+                pc_acc = pc_acc + pc_w2;
+                if pc_u < pc_acc {
+                    float pc_b0 = boundaries.get(pc_i);
+                    float pc_b1 = boundaries.get(pc_i + 1);
+                    return pc_b0 + (pc_b1 - pc_b0) * _rng_to_unit(r.nextUInt64());
+                }
+            }
+            pc_i = pc_i + 1;
+        }
+        return boundaries.get(boundaries.len - 1);
+    }
+};
+
+type piecewiselineardist {
+    vector(float) boundaries;
+    vector(float) densities;
+
+    void set -> vector(float) b, vector(float) d {
+        boundaries = b;
+        densities = d;
+    }
+
+    float next -> @G r {
+        int pl_n = densities.len;
+        if pl_n < 2 || boundaries.len != pl_n {
+            return boundaries.get(0);
+        }
+        float pl_max = 0.0;
+        int pl_i = 0;
+        while pl_i < pl_n {
+            float pl_dv = densities.get(pl_i);
+            if pl_dv > pl_max {
+                pl_max = pl_dv;
+            }
+            pl_i = pl_i + 1;
+        }
+        if pl_max <= 0.0 {
+            return boundaries.get(0);
+        }
+        float pl_lo = boundaries.get(0);
+        float pl_hi = boundaries.get(pl_n - 1);
+        while true {
+            float pl_x = pl_lo + (pl_hi - pl_lo) * _rng_to_unit(r.nextUInt64());
+            pl_i = 0;
+            while pl_i < pl_n - 1 {
+                float pl_b0 = boundaries.get(pl_i);
+                float pl_b1 = boundaries.get(pl_i + 1);
+                if pl_x < pl_b1 && pl_b1 > pl_b0 {
+                    float pl_t = (pl_x - pl_b0) / (pl_b1 - pl_b0);
+                    float pl_dv2 = densities.get(pl_i) * (1.0 - pl_t) + densities.get(pl_i + 1) * pl_t;
+                    if _rng_to_unit(r.nextUInt64()) * pl_max <= pl_dv2 {
+                        return pl_x;
+                    }
+                    pl_i = pl_n;
+                } else {
+                    pl_i = pl_i + 1;
+                }
+            }
+        }
+        return pl_lo;
+    }
+};
+}

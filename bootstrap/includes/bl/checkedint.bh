@@ -1,0 +1,153 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/checkedint: overflow-checked int and longlong arithmetic.
+ ~
+ ~  Each operation returns true and writes its result through the out pointer
+ ~  when the mathematical answer fits the operand type. Overflow, division or
+ ~  remainder by zero, INT_MIN divided by -1, negating the minimum value and
+ ~  abs of the minimum value answer false and leave out unchanged. The same
+ ~  family is provided for int and longlong through reloaded functions.
+ ~!
+
+#once
+
+#head "limits"
+
+bool checkedAdd -> int a, int b, @int out {
+    longlong r = (longlong)a + (longlong)b;
+    if r < (longlong)INT_MIN || r > (longlong)INT_MAX {
+        return false;
+    }
+    $out = (int)r;
+    return true;
+}
+
+bool checkedAddL -> longlong a, longlong b, @longlong out {
+    if b > 0 && a > LONGLONG_MAX - b {
+        return false;
+    }
+    if b < 0 && a < LONGLONG_MIN - b {
+        return false;
+    }
+    $out = a + b;
+    return true;
+}
+
+bool checkedSub -> int a, int b, @int out {
+    longlong r = (longlong)a - (longlong)b;
+    if r < (longlong)INT_MIN || r > (longlong)INT_MAX {
+        return false;
+    }
+    $out = (int)r;
+    return true;
+}
+
+bool checkedSubL -> longlong a, longlong b, @longlong out {
+    if b > 0 && a < LONGLONG_MIN + b {
+        return false;
+    }
+    if b < 0 && a > LONGLONG_MAX + b {
+        return false;
+    }
+    $out = a - b;
+    return true;
+}
+
+bool checkedMul -> int a, int b, @int out {
+    longlong r = (longlong)a * (longlong)b;
+    if r < (longlong)INT_MIN || r > (longlong)INT_MAX {
+        return false;
+    }
+    $out = (int)r;
+    return true;
+}
+
+bool checkedMulL -> longlong a, longlong b, @longlong out {
+    if a > 0 {
+        if b > 0 {
+            if a > LONGLONG_MAX / b {
+                return false;
+            }
+        } else {
+            if b < LONGLONG_MIN / a {
+                return false;
+            }
+        }
+    } else {
+        if b > 0 {
+            if a < LONGLONG_MIN / b {
+                return false;
+            }
+        } else {
+            if a != 0 && b < LONGLONG_MAX / a {
+                return false;
+            }
+        }
+    }
+    $out = a * b;
+    return true;
+}
+
+bool checkedDiv -> int a, int b, @int out {
+    if b == 0 || (a == INT_MIN && b == -1) {
+        return false;
+    }
+    $out = a / b;
+    return true;
+}
+
+bool checkedDivL -> longlong a, longlong b, @longlong out {
+    if b == 0 || (a == LONGLONG_MIN && b == -1) {
+        return false;
+    }
+    $out = a / b;
+    return true;
+}
+
+bool checkedMod -> int a, int b, @int out {
+    if b == 0 || (a == INT_MIN && b == -1) {
+        return false;
+    }
+    $out = a % b;
+    return true;
+}
+
+bool checkedModL -> longlong a, longlong b, @longlong out {
+    if b == 0 || (a == LONGLONG_MIN && b == -1) {
+        return false;
+    }
+    $out = a % b;
+    return true;
+}
+
+bool checkedNeg -> int a, @int out {
+    if a == INT_MIN {
+        return false;
+    }
+    $out = 0 - a;
+    return true;
+}
+
+bool checkedNegL -> longlong a, @longlong out {
+    if a == LONGLONG_MIN {
+        return false;
+    }
+    $out = 0 - a;
+    return true;
+}
+
+bool checkedAbs -> int a, @int out {
+    if a < 0 {
+        return checkedNeg(a, out);
+    }
+    $out = a;
+    return true;
+}
+
+bool checkedAbsL -> longlong a, @longlong out {
+    if a < 0 {
+        return checkedNegL(a, out);
+    }
+    $out = a;
+    return true;
+}

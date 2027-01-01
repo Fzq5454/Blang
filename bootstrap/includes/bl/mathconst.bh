@@ -1,0 +1,24 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/mathconst: mathematical constants for floating-point expressions.
+ ~
+ ~  The names are textual #replace constants in the same style as limits.
+ ~  MATH_PI and MATH_TAU cover circles and angles, MATH_E and the logarithm
+ ~  constants relate exponential and logarithmic bases, MATH_SQRT2 and
+ ~  MATH_SQRT1_2 give unit diagonal ratios, and MATH_PHI is the golden ratio.
+ ~  Each name expands to a decimal float literal; names also expand inside
+ ~  string text. Use bmath functions for NaN, infinity and classification.
+ ~!
+
+#once
+
+#replace MATH_PI 3.14159265358979323846
+#replace MATH_TAU 6.28318530717958647692
+#replace MATH_E 2.71828182845904523536
+#replace MATH_LN2 0.69314718055994530942
+#replace MATH_LN10 2.30258509299404568402
+#replace MATH_LOG2E 1.44269504088896340736
+#replace MATH_LOG10E 0.43429448190325182765
+#replace MATH_SQRT2 1.41421356237309504880
+#replace MATH_SQRT1_2 0.70710678118654752440
+#replace MATH_PHI 1.61803398874989484820

@@ -1,0 +1,123 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/fixedarray: fixed-size contiguous array wrapper.
+ ~
+ ~  fixedarray(T, N) stores exactly N elements of T inline without heap
+ ~  allocation. length is N, get/put/operator[] index the elements, at returns
+ ~  the element address and first/last access the ends. fill, swap and reverse
+ ~  operate in place. Indexed access throws E_OUT_OF_RANGE outside [0, N).
+ ~
+ ~  begin/end return slice_iter(T) cursors over the contiguous data. The object
+ ~  is copied by value; there is no release and no separately owned block.
+ ~  N is expected to be at least one because the storage is a built-in array.
+ ~!
+
+#once
+
+#head "exception"
+#head "iter"
+
+introduce TYPENAME T, int N {
+    type fixedarray {
+        T data[N];
+
+        int length {
+            return N;
+        }
+
+        bool empty {
+            return N == 0;
+        }
+
+        @T at -> int i {
+            if i < 0 || i >= N {
+                throw E_OUT_OF_RANGE;
+            }
+            return @data[i];
+        }
+
+        T get -> int i {
+            if i < 0 || i >= N {
+                throw E_OUT_OF_RANGE;
+            }
+            return data[i];
+        }
+
+        void put -> int i, T v {
+            if i < 0 || i >= N {
+                throw E_OUT_OF_RANGE;
+            }
+            data[i] = v;
+        }
+
+        T operator [] -> int i {
+            return get(i);
+        }
+
+        void operator []= -> int i, T v {
+            put(i, v);
+        }
+
+        T first {
+            if N <= 0 {
+                T none;
+                return none;
+            }
+            return data[0];
+        }
+
+        T last {
+            if N <= 0 {
+                T none;
+                return none;
+            }
+            return data[N - 1];
+        }
+
+        void fill -> T v {
+            int i = 0;
+            while i < N {
+                data[i] = v;
+                i = i + 1;
+            }
+        }
+
+        void swap -> int i, int j {
+            if i < 0 || j < 0 || i >= N || j >= N {
+                throw E_OUT_OF_RANGE;
+            }
+            if i == j {
+                end;
+            }
+            T tmp = data[i];
+            data[i] = data[j];
+            data[j] = tmp;
+        }
+
+        void reverse {
+            int i = 0;
+            int j = N - 1;
+            while i < j {
+                swap(i, j);
+                i = i + 1;
+                j = j - 1;
+            }
+        }
+
+        slice_iter(T) start {
+            slice_iter(T) it;
+            @T p = @data[0];
+            it.cur = p;
+            it.stop = p + N;
+            return it;
+        }
+
+        slice_iter(T) stop {
+            slice_iter(T) it;
+            @T p = @data[0];
+            it.cur = p + N;
+            it.stop = p + N;
+            return it;
+        }
+    };
+}

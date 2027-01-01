@@ -1,0 +1,81 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/iter: basic iterator protocol for contiguous ranges.
+ ~
+ ~  slice_iter(T) is a pair of pointers [cur, stop): cur points at the current
+ ~  element and stop points one position past the last element. valid answers
+ ~  whether cur is still before stop, get and put read or write the current
+ ~  element, at exposes its address, and next/prev move the cursor. equals
+ ~  compares two cursors; advance moves by a step count and distance measures
+ ~  the number of steps between two cursors.
+ ~
+ ~  Non-contiguous containers provide their own iterator types with the same
+ ~  methods, so algorithms can work without knowing the container's memory
+ ~  layout. Modifying a container can invalidate existing iterators; callers
+ ~  must not use an old cursor after operations that reallocate or rebalance.
+ ~!
+
+#once
+
+introduce TYPENAME T {
+    type slice_iter {
+        @T cur;
+        @T stop;
+
+        bool valid {
+            @T it_a = cur;
+            @T it_b = stop;
+            return it_a != it_b;
+        }
+
+        T get {
+            @T it_p = cur;
+            return $it_p;
+        }
+
+        @T at {
+            return cur;
+        }
+
+        void put -> T v {
+            @T it_p = cur;
+            $it_p = v;
+        }
+
+        void next {
+            @T it_p = cur;
+            @T it_s = stop;
+            if it_p != it_s {
+                cur = it_p + 1;
+            }
+        }
+
+        void prev {
+            @T it_p = cur;
+            cur = it_p - 1;
+        }
+
+        void advance -> int n {
+            @T it_p = cur;
+            cur = it_p + n;
+        }
+
+        bool equals_cur -> @T other_cur {
+            @T it_a = cur;
+            @T it_b = other_cur;
+            return it_a == it_b;
+        }
+
+        int distance_to -> @T other_cur {
+            @T it_p = cur;
+            @T it_other = other_cur;
+            @T it_s = stop;
+            int it_d = 0;
+            while it_p != it_other && it_p != it_s {
+                it_p = it_p + 1;
+                it_d = it_d + 1;
+            }
+            return it_d;
+        }
+    };
+}

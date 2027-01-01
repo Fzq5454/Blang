@@ -1,0 +1,100 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/limits: range and width constants of the builtin number types.
+ ~
+ ~  INT_*, LONGLONG_*, CHAR_* and FLOAT_* name the bounds and properties of int
+ ~  (32-bit signed), longlong (64-bit signed), char (unsigned byte) and float
+ ~  (the language's 64-bit floating type). The U spelling gives the unsigned
+ ~  reading: UINT_MAX, ULONGLONG_MAX and UCHAR_MAX. There is no LONG_*: B has
+ ~  no long builtin, and includes/bl/long is a 64-bit value type of its own.
+ ~
+ ~  Every name is a #replace textual macro: it is substituted by a number or
+ ~  expression where a value of that type is wanted. It is replaced inside
+ ~  string literals as well, and the replacement text is not read again for
+ ~  further names, so no macro here is written in terms of another. The minimum
+ ~  integer is written (-MAX - 1), because the compiler refuses a positive
+ ~  literal of the negative minimum's magnitude.
+ ~
+ ~  char is an unsigned byte: CHAR_MIN is 0, CHAR_MAX and UCHAR_MAX are 255.
+ ~  float is a double (53-bit mantissa, 15 decimal digits, epsilon 2^-52).
+ ~  FLOAT_MIN is the most negative finite value, FLOAT_MIN_POSITIVE is the
+ ~  smallest positive normal value, and FLOAT_MIN_SUBNORMAL is the smallest
+ ~  positive subnormal; FLOAT_MAX is the largest finite value. Those float
+ ~  boundaries are expressions built from exact powers of two because a float
+ ~  literal here has digits with a point and no exponent syntax. _limits_pow2
+ ~  computes the powers of two used by those expressions.
+ ~!
+
+#once
+
+!!! ---- how many bits a value of the type is held in ---- !!!
+
+#replace CHAR_BIT 8
+#replace INT_BITS 32
+#replace LONGLONG_BITS 64
+
+!!! ---- char: one byte, unsigned ---- !!!
+
+#replace CHAR_MIN 0
+#replace CHAR_MAX 255
+#replace UCHAR_MAX 255
+
+!!! ---- int: 32 bits, signed ---- !!!
+
+#replace INT_MAX 2147483647
+#replace INT_MIN (-2147483647 - 1)
+#replace UINT_MAX 4294967295
+
+!!! ---- longlong: 64 bits, signed ---- !!!
+
+#replace LONGLONG_MAX 9223372036854775807
+#replace LONGLONG_MIN (-9223372036854775807 - 1)
+#replace ULONGLONG_MAX 18446744073709551615
+
+!!! ---- float: a double, 53 bits of mantissa and 15 decimal digits ---- !!!
+
+#replace FLOAT_MANT_DIG 53
+#replace FLOAT_DIG 15
+#replace FLOAT_EPSILON 0.00000000000000022204460492503131
+
+!!! ---- the ends of the float range ---- !!!
+!!!
+!!! These four are written as products of exact powers of two rather than as one
+!!! long decimal, and the reason is the syntax: a float literal in blang is digits
+!!! with a point, so the largest float would have to be typed out as 309 digits
+!!! (`1.7976931348623157e308` is not a literal here), and a decimal that long is
+!!! only near the value anyway. A power of two is exact: 2^1023, 2^-1022 and
+!!! 2^-1074 all land on the nose, and so do the products with them, so FLOAT_MAX is
+!!! the largest float to the last bit and FLOAT_MIN_SUBNORMAL is one step above
+!!! zero. What the compiler folds is the arithmetic it can, and a call is not one
+!!! of those: a name used where the value is already wanted - a variable of the
+!!! type, a field, an argument - costs the doublings below once, about a thousand
+!!! of them, and a name used in a loop is better read into a variable first.
+
+#replace FLOAT_MIN_SUBNORMAL _limits_pow2(0 - 1074)
+#replace FLOAT_MIN_POSITIVE _limits_pow2(0 - 1022)
+#replace FLOAT_MAX ((2.0 - 0.00000000000000022204460492503131) * _limits_pow2(1023))
+#replace FLOAT_MIN (0.0 - (2.0 - 0.00000000000000022204460492503131) * _limits_pow2(1023))
+
+!!! 2^e by doubling or halving from 1.0. Every step is a power of two and lands
+!!! exactly, down to 2^-1074, which is the smallest float there is. The helpers of
+!!! this file start with an underscore, the way the helpers of includes/bl/long
+!!! do, so nothing here can collide with a name of the program that includes it.
+float _limits_pow2 -> int e {
+    float r = 1.0;
+    int k = 0;
+    if e >= 0 {
+        while k < e {
+            r = r * 2.0;
+            k = k + 1;
+        }
+        return r;
+    }
+    while k < 0 - e {
+        r = r / 2.0;
+        k = k + 1;
+    }
+    return r;
+}
+
+attribute _limits_pow2: USED

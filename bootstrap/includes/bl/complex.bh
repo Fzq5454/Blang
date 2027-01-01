@@ -1,0 +1,318 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/complex: double-precision complex numbers.
+ ~
+ ~  complex has the public fields re and im and overloads the usual arithmetic
+ ~  operators. Because B has only one floating-point built-in type (float is a
+ ~  double), this is the equivalent of C++ std::complex<double>.
+ ~
+ ~  abs/arg/norm/conj/proj are methods. The transcendental functions are free
+ ~  functions with a complex prefix so they do not collide with the real bmath
+ ~  functions: complexExp, complexLog, complexSqrt, complexPow, complexSin and
+ ~  so on. Branch cuts follow the usual principal values.
+ ~!
+
+#once
+
+#head "bmath"
+#head "mathconst"
+
+type complex {
+    float re;
+    float im;
+
+    init complex -> float real {
+        re = real;
+        im = 0.0;
+    }
+
+    complex operator + -> complex b {
+        complex ad_r;
+        ad_r.re = re + b.re;
+        ad_r.im = im + b.im;
+        return ad_r;
+    }
+
+    complex operator - -> complex b {
+        complex sb_r;
+        sb_r.re = re - b.re;
+        sb_r.im = im - b.im;
+        return sb_r;
+    }
+
+    complex operator * -> complex b {
+        complex ml_r;
+        ml_r.re = re * b.re - im * b.im;
+        ml_r.im = re * b.im + im * b.re;
+        return ml_r;
+    }
+
+    complex operator / -> complex b {
+        complex dv_r;
+        float dv_c = b.re;
+        float dv_d = b.im;
+        if (fabs(dv_c) >= fabs(dv_d)) {
+            float dv_rat = dv_d / dv_c;
+            float dv_den = dv_c + dv_d * dv_rat;
+            dv_r.re = (re + im * dv_rat) / dv_den;
+            dv_r.im = (im - re * dv_rat) / dv_den;
+        } else {
+            float dv_rat2 = dv_c / dv_d;
+            float dv_den2 = dv_d + dv_c * dv_rat2;
+            dv_r.re = (re * dv_rat2 + im) / dv_den2;
+            dv_r.im = (im * dv_rat2 - re) / dv_den2;
+        }
+        return dv_r;
+    }
+
+    complex operator - {
+        complex un_r;
+        un_r.re = -re;
+        un_r.im = -im;
+        return un_r;
+    }
+
+    complex operator ~ {
+        complex cj_r;
+        cj_r.re = re;
+        cj_r.im = -im;
+        return cj_r;
+    }
+
+    int operator == -> complex b {
+        if re == b.re && im == b.im {
+            return 1;
+        }
+        return 0;
+    }
+
+    int operator != -> complex b {
+        if re == b.re && im == b.im {
+            return 0;
+        }
+        return 1;
+    }
+
+    float abs {
+        return hypot(re, im);
+    }
+
+    float arg {
+        return atan2(im, re);
+    }
+
+    float norm {
+        return re * re + im * im;
+    }
+
+    complex conj {
+        complex cn_r;
+        cn_r.re = re;
+        cn_r.im = -im;
+        return cn_r;
+    }
+
+    complex proj {
+        complex pj_r;
+        pj_r.re = re;
+        pj_r.im = im;
+        if (isinf(re) != 0 || isinf(im) != 0) {
+            pj_r.re = fabs(re);
+            if (isinf(im) != 0) {
+                pj_r.re = fabs(im);
+            }
+            pj_r.im = copysign(0.0, im);
+        }
+        return pj_r;
+    }
+
+    complex normalized {
+        complex nm_r;
+        float nm_h = hypot(re, im);
+        if nm_h == 0.0 {
+            nm_r.re = 0.0;
+            nm_r.im = 0.0;
+            return nm_r;
+        }
+        nm_r.re = re / nm_h;
+        nm_r.im = im / nm_h;
+        return nm_r;
+    }
+};
+
+local complex _cz_i {
+    complex cz_i_r;
+    cz_i_r.re = 0.0;
+    cz_i_r.im = 1.0;
+    return cz_i_r;
+}
+
+local complex _cz_one {
+    complex cz_o_r;
+    cz_o_r.re = 1.0;
+    cz_o_r.im = 0.0;
+    return cz_o_r;
+}
+
+complex makeComplex -> float real, float imag {
+    complex mk_r;
+    mk_r.re = real;
+    mk_r.im = imag;
+    return mk_r;
+}
+
+complex complexFromPolar -> float radius, float angle {
+    complex fp_r;
+    fp_r.re = radius * cos(angle);
+    fp_r.im = radius * sin(angle);
+    return fp_r;
+}
+
+complex complexExp -> complex z {
+    complex ex_r;
+    float ex_m = exp(z.re);
+    ex_r.re = ex_m * cos(z.im);
+    ex_r.im = ex_m * sin(z.im);
+    return ex_r;
+}
+
+complex complexLog -> complex z {
+    complex lg_r;
+    lg_r.re = log(hypot(z.re, z.im));
+    lg_r.im = atan2(z.im, z.re);
+    return lg_r;
+}
+
+complex complexLog10 -> complex z {
+    complex l10_r;
+    l10_r.re = log10(hypot(z.re, z.im));
+    l10_r.im = atan2(z.im, z.re);
+    return l10_r;
+}
+
+complex complexSqrt -> complex z {
+    complex sq_r;
+    float sq_m = hypot(z.re, z.im);
+    if sq_m == 0.0 {
+        sq_r.re = 0.0;
+        sq_r.im = 0.0;
+        return sq_r;
+    }
+    float sq_half = atan2(z.im, z.re) * 0.5;
+    float sq_len = sqrt(sq_m);
+    sq_r.re = sq_len * cos(sq_half);
+    sq_r.im = sq_len * sin(sq_half);
+    return sq_r;
+}
+
+complex complexPow -> complex z, complex w {
+    complex pw_l = complexLog(z);
+    return complexExp(w * pw_l);
+}
+
+complex complexPowInt -> complex z, int n {
+    complex pi_one = _cz_one();
+    longlong pi_e = (longlong)n;
+    if pi_e == 0 {
+        return pi_one;
+    }
+    if pi_e < 0 {
+        z = pi_one / z;
+        pi_e = -pi_e;
+    }
+    complex pi_base = z;
+    while pi_e > 0 {
+        if (pi_e & 1) != 0 {
+            pi_one = pi_one * pi_base;
+        }
+        pi_base = pi_base * pi_base;
+        pi_e = pi_e >> 1;
+    }
+    return pi_one;
+}
+
+complex complexSin -> complex z {
+    complex sn_r;
+    sn_r.re = sin(z.re) * cosh(z.im);
+    sn_r.im = cos(z.re) * sinh(z.im);
+    return sn_r;
+}
+
+complex complexCos -> complex z {
+    complex cs_r;
+    cs_r.re = cos(z.re) * cosh(z.im);
+    cs_r.im = -sin(z.re) * sinh(z.im);
+    return cs_r;
+}
+
+complex complexTan -> complex z {
+    complex tn_s = complexSin(z);
+    complex tn_c = complexCos(z);
+    return tn_s / tn_c;
+}
+
+complex complexSinh -> complex z {
+    complex sh_r;
+    sh_r.re = sinh(z.re) * cos(z.im);
+    sh_r.im = cosh(z.re) * sin(z.im);
+    return sh_r;
+}
+
+complex complexCosh -> complex z {
+    complex ch_r;
+    ch_r.re = cosh(z.re) * cos(z.im);
+    ch_r.im = sinh(z.re) * sin(z.im);
+    return ch_r;
+}
+
+complex complexTanh -> complex z {
+    complex th_s = complexSinh(z);
+    complex th_c = complexCosh(z);
+    return th_s / th_c;
+}
+
+complex complexAsin -> complex z {
+    complex as_one = _cz_one();
+    complex as_i = _cz_i();
+    complex as_z2 = z * z;
+    complex as_r = complexSqrt(as_one - as_z2);
+    complex as_l = complexLog(as_i * z + as_r);
+    return (-as_i) * as_l;
+}
+
+complex complexAcos -> complex z {
+    complex ac_r = complexAsin(z);
+    ac_r.re = MATH_PI * 0.5 - ac_r.re;
+    ac_r.im = -ac_r.im;
+    return ac_r;
+}
+
+complex complexAtan -> complex z {
+    complex at_i = _cz_i();
+    complex at_l = complexLog((at_i + z) / (at_i - z));
+    complex at_r = at_i * at_l;
+    at_r.re = at_r.re * 0.5;
+    at_r.im = at_r.im * 0.5;
+    return at_r;
+}
+
+complex complexAsinh -> complex z {
+    complex asi_one = _cz_one();
+    complex asi_s = complexSqrt(z * z + asi_one);
+    return complexLog(z + asi_s);
+}
+
+complex complexAcosh -> complex z {
+    complex ach_one = _cz_one();
+    complex ach_s1 = complexSqrt(z + ach_one);
+    complex ach_s2 = complexSqrt(z - ach_one);
+    return complexLog(z + ach_s1 * ach_s2);
+}
+
+complex complexAtanh -> complex z {
+    complex ath_one = _cz_one();
+    complex ath_l = complexLog((ath_one + z) / (ath_one - z));
+    ath_l.re = ath_l.re * 0.5;
+    ath_l.im = ath_l.im * 0.5;
+    return ath_l;
+}

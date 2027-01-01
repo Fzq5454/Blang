@@ -1,0 +1,234 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/bmath: floating-point mathematical functions.
+ ~
+ ~  The public functions wrap stubs in libbmath.dll. The runtime
+ ~  implements the arithmetic in B without depending on a host math library:
+ ~  powers and roots use logarithms/exponentials and Newton steps, while
+ ~  trigonometry uses range reduction and polynomial series.
+ ~
+ ~  Existing names and return types stay: pow, sqrt, cbrt, amrt, ceil, floor,
+ ~  round, abs, mod, num and prec. The floating rounding variants ceil_f,
+ ~  floor_f and round_f return float, while ceil/floor/round/num keep their
+ ~  integer conversion behaviour. Domain errors follow floating conventions:
+ ~  invalid inputs return NaN and overflowing exponential results return
+ ~  infinity. Classification, sign, remainder, exponential/logarithmic,
+ ~  trigonometric, hyperbolic and frexp/modf helpers are also provided.
+ ~!
+
+#once
+
+#bto -dbmath
+
+ stub float _pow -> float x, float y;
+
+ stub float _sqrt -> float x;
+
+ stub float _cbrt -> float x;
+
+ stub float _amrt -> float x, float y;
+
+ stub int _ceil -> float x;
+
+ stub int _floor -> float x;
+
+ stub int _round -> float x;
+
+ stub float _abs -> float x;
+
+ stub float _mod -> float x, float y;
+
+ stub int _num -> float x;
+
+ stub float _prec -> float x, int y;
+
+ stub int _isnan -> float x;
+
+ stub int _isinf -> float x;
+
+ stub int _isfinite -> float x;
+
+ stub int _isnormal -> float x;
+
+ stub int _signbit -> float x;
+
+ stub float _fabs -> float x;
+
+ stub float _copysign -> float x, float y;
+
+ stub float _fmod -> float x, float y;
+
+ stub float _remainder -> float x, float y;
+
+ stub float _fmax -> float x, float y;
+
+ stub float _fmin -> float x, float y;
+
+ stub float _hypot -> float x, float y;
+
+ stub float _fma -> float x, float y, float z;
+
+ stub float _ceil_f -> float x;
+
+ stub float _floor_f -> float x;
+
+ stub float _round_f -> float x;
+
+ stub float _trunc -> float x;
+
+ stub float _nearbyint -> float x;
+
+ stub float _exp_val -> float x;
+
+ stub float _exp2 -> float x;
+
+ stub float _expm1 -> float x;
+
+ stub float _log -> float x;
+
+ stub float _log2 -> float x;
+
+ stub float _log10 -> float x;
+
+ stub float _log1p -> float x;
+
+ stub float _ldexp -> float x, int e;
+
+ stub float _scalbn -> float x, int e;
+
+ stub float _frexp -> float x, @int e;
+
+ stub float _modf -> float x, @float ipart;
+
+ stub float _sin -> float x;
+
+ stub float _cos -> float x;
+
+ stub float _tan -> float x;
+
+ stub float _asin -> float x;
+
+ stub float _acos -> float x;
+
+ stub float _atan -> float x;
+
+ stub float _atan2 -> float y, float x;
+
+ stub float _sinh -> float x;
+
+ stub float _cosh -> float x;
+
+ stub float _tanh -> float x;
+
+ stub float _asinh -> float x;
+
+ stub float _acosh -> float x;
+
+ stub float _atanh -> float x;
+
+float pow -> float x, float y { return _pow(x, y); }
+float sqrt -> float x { return _sqrt(x); }
+float cbrt -> float x { return _cbrt(x); }
+float amrt -> float x, float y { return _amrt(x, y); }
+int ceil -> float x { return _ceil(x); }
+int floor -> float x { return _floor(x); }
+int round -> float x { return _round(x); }
+float abs -> float x { return _abs(x); }
+float mod -> float x, float y { return _mod(x, y); }
+int num -> float x { return _num(x); }
+float prec -> float x, int y { return _prec(x, y); }
+int isnan -> float x { return _isnan(x); }
+int isinf -> float x { return _isinf(x); }
+int isfinite -> float x { return _isfinite(x); }
+int isnormal -> float x { return _isnormal(x); }
+int signbit -> float x { return _signbit(x); }
+float fabs -> float x { return _fabs(x); }
+float copysign -> float x, float y { return _copysign(x, y); }
+float fmod -> float x, float y { return _fmod(x, y); }
+float remainder -> float x, float y { return _remainder(x, y); }
+float fmax -> float x, float y { return _fmax(x, y); }
+float fmin -> float x, float y { return _fmin(x, y); }
+float hypot -> float x, float y { return _hypot(x, y); }
+float fma -> float x, float y, float z { return _fma(x, y, z); }
+float ceil_f -> float x { return _ceil_f(x); }
+float floor_f -> float x { return _floor_f(x); }
+float round_f -> float x { return _round_f(x); }
+float trunc -> float x { return _trunc(x); }
+float nearbyint -> float x { return _nearbyint(x); }
+float exp -> float x { return _exp_val(x); }
+float exp2 -> float x { return _exp2(x); }
+float expm1 -> float x { return _expm1(x); }
+float log -> float x { return _log(x); }
+float log2 -> float x { return _log2(x); }
+float log10 -> float x { return _log10(x); }
+float log1p -> float x { return _log1p(x); }
+float ldexp -> float x, int e { return _ldexp(x, e); }
+float scalbn -> float x, int e { return _scalbn(x, e); }
+float frexp -> float x, @int e { return _frexp(x, e); }
+float modf -> float x, @float ipart { return _modf(x, ipart); }
+float sin -> float x { return _sin(x); }
+float cos -> float x { return _cos(x); }
+float tan -> float x { return _tan(x); }
+float asin -> float x { return _asin(x); }
+float acos -> float x { return _acos(x); }
+float atan -> float x { return _atan(x); }
+float atan2 -> float y, float x { return _atan2(y, x); }
+float sinh -> float x { return _sinh(x); }
+float cosh -> float x { return _cosh(x); }
+float tanh -> float x { return _tanh(x); }
+float asinh -> float x { return _asinh(x); }
+float acosh -> float x { return _acosh(x); }
+float atanh -> float x { return _atanh(x); }
+attribute pow: USED
+attribute sqrt: USED
+attribute cbrt: USED
+attribute amrt: USED
+attribute ceil: USED
+attribute floor: USED
+attribute round: USED
+attribute abs: USED
+attribute mod: USED
+attribute num: USED
+attribute prec: USED
+attribute isnan: USED
+attribute isinf: USED
+attribute isfinite: USED
+attribute isnormal: USED
+attribute signbit: USED
+attribute fabs: USED
+attribute copysign: USED
+attribute fmod: USED
+attribute remainder: USED
+attribute fmax: USED
+attribute fmin: USED
+attribute hypot: USED
+attribute fma: USED
+attribute ceil_f: USED
+attribute floor_f: USED
+attribute round_f: USED
+attribute trunc: USED
+attribute nearbyint: USED
+attribute exp: USED
+attribute exp2: USED
+attribute expm1: USED
+attribute log: USED
+attribute log2: USED
+attribute log10: USED
+attribute log1p: USED
+attribute ldexp: USED
+attribute scalbn: USED
+attribute frexp: USED
+attribute modf: USED
+attribute sin: USED
+attribute cos: USED
+attribute tan: USED
+attribute asin: USED
+attribute acos: USED
+attribute atan: USED
+attribute atan2: USED
+attribute sinh: USED
+attribute cosh: USED
+attribute tanh: USED
+attribute asinh: USED
+attribute acosh: USED
+attribute atanh: USED

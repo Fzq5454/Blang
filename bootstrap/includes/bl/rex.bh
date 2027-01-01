@@ -1,0 +1,1477 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/rex: compact byte-oriented regular expressions.
+ ~
+ ~  rex compiles a pattern in its constructor and exposes match/search/find,
+ ~  replaceAll/replaceFirst, groups and groupCount. The syntax covers literals
+ ~  and escapes, ., ^, $, character classes and ranges, predefined \d/\w/\s,
+ ~  * + ? with greedy and lazy forms, {m}/{m,}/{m,n}, alternation, capturing,
+ ~  non-capturing, named and atomic groups, numeric and named backreferences,
+ ~  lookahead and lookbehind, word boundaries, and inline i/m/s flags.
+ ~
+ ~  Patterns work on bytes. UTF-8 text is matched byte by byte and \w is the
+ ~  ASCII word class. A bad pattern sets ok=false and fills error; match/search
+ ~  then answer false, find answers -1, and replace returns the original text.
+ ~  The engine is self-contained in B and does not call a regular-expression API.
+ ~!
+
+#once
+
+#head "strbuf"
+
+#replace REXF_I 1
+#replace REXF_M 2
+#replace REXF_S 4
+#replace REXF_ALL 7
+
+#replace REXK_CHAR 1
+#replace REXK_ANY 2
+#replace REXK_CLASS 3
+#replace REXK_CAT 4
+#replace REXK_ALT 5
+#replace REXK_REP 6
+#replace REXK_CAP 7
+#replace REXK_LOOK 8
+#replace REXK_BREF 9
+#replace REXK_BOL 10
+#replace REXK_EOL 11
+#replace REXK_BOS 12
+#replace REXK_EOS 13
+#replace REXK_EOSN 14
+#replace REXK_WORD 15
+#replace REXK_EMPTY 16
+#replace REXK_ATOM 17
+
+#replace REXO_CHAR 1
+#replace REXO_ANY 2
+#replace REXO_CLASS 3
+#replace REXO_SPLIT 4
+#replace REXO_JMP 5
+#replace REXO_SAVE 6
+#replace REXO_BACKREF 7
+#replace REXO_BOL 8
+#replace REXO_EOL 9
+#replace REXO_BOS 10
+#replace REXO_EOS 11
+#replace REXO_EOSN 12
+#replace REXO_WORDB 13
+#replace REXO_LOOK 14
+#replace REXO_ATOMIC 15
+
+#replace REX_MAX_CAPS 64
+#replace REX_MAX_GROUP 30
+
+local int _rex_slen -> str s {
+    if s == null {
+        return 0;
+    }
+    int i = 0;
+    while s[i] != (char)0 {
+        i = i + 1;
+    }
+    return i;
+}
+
+local bool _rex_streq -> str a, str b {
+    if a == null || b == null {
+        return false;
+    }
+    int i = 0;
+    while a[i] != (char)0 && a[i] == b[i] {
+        i = i + 1;
+    }
+    if a[i] == b[i] {
+        return true;
+    }
+    return false;
+}
+
+local bool _rex_isdigit -> int c {
+    if c >= 48 && c <= 57 {
+        return true;
+    }
+    return false;
+}
+
+local bool _rex_isword -> int c {
+    if c >= 48 && c <= 57 {
+        return true;
+    }
+    if c >= 65 && c <= 90 {
+        return true;
+    }
+    if c >= 97 && c <= 122 {
+        return true;
+    }
+    if c == 95 {
+        return true;
+    }
+    return false;
+}
+
+local bool _rex_isspace -> int c {
+    if c == 32 || c == 9 || c == 10 || c == 13 || c == 11 || c == 12 {
+        return true;
+    }
+    return false;
+}
+
+local int _rex_lower -> int c {
+    if c >= 65 && c <= 90 {
+        return c + 32;
+    }
+    return c;
+}
+
+local int _rex_upper -> int c {
+    if c >= 97 && c <= 122 {
+        return c - 32;
+    }
+    return c;
+}
+
+local bool _rex_ieq -> int a, int b, int flags {
+    if a == b {
+        return true;
+    }
+    if (flags & REXF_I) != 0 && _rex_lower(a) == _rex_lower(b) {
+        return true;
+    }
+    return false;
+}
+
+local int _rex_hex_digit -> int c {
+    if c >= 48 && c <= 57 {
+        return c - 48;
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55;
+    }
+    if c >= 97 && c <= 102 {
+        return c - 87;
+    }
+    return -1;
+}
+
+local bool _rex_builtin_hit -> int code, int c {
+    int hit = 0;
+    if code == 100 || code == 68 {
+        hit = 0;
+        if c >= 48 && c <= 57 {
+            hit = 1;
+        }
+        if code == 68 {
+            hit = 1 - hit;
+        }
+        if hit != 0 {
+            return true;
+        }
+        return false;
+    }
+    if code == 119 || code == 87 {
+        hit = 0;
+        if _rex_isword(c) {
+            hit = 1;
+        }
+        if code == 87 {
+            hit = 1 - hit;
+        }
+        if hit != 0 {
+            return true;
+        }
+        return false;
+    }
+    if code == 115 || code == 83 {
+        hit = 0;
+        if _rex_isspace(c) {
+            hit = 1;
+        }
+        if code == 83 {
+            hit = 1 - hit;
+        }
+        if hit != 0 {
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+local int _rex_escape_byte -> int c {
+    if c == 110 {
+        return 10;
+    }
+    if c == 114 {
+        return 13;
+    }
+    if c == 116 {
+        return 9;
+    }
+    if c == 102 {
+        return 12;
+    }
+    if c == 118 {
+        return 11;
+    }
+    if c == 48 {
+        return 0;
+    }
+    return c;
+}
+
+local str _rex_slice -> str s, int from, int len {
+    strbuf sl;
+    int i = 0;
+    while i < len {
+        sl.addChar(s[from + i]);
+        i = i + 1;
+    }
+    str out = sl.copyStr();
+    sl.release();
+    return out;
+}
+
+type rex {
+    str pat;
+    int plen;
+    int ppos;
+    int flags;
+    bool ok;
+    str err;
+    int gcount;
+    vector(str) gnames;
+    vector(int) gnums;
+
+    vector(int) nk;
+    vector(int) na;
+    vector(int) nb;
+    vector(int) nc;
+    vector(int) nd;
+
+    vector(int) ctab;
+    vector(int) op;
+    vector(int) xa;
+    vector(int) xb;
+    vector(int) xc;
+    vector(int) caps;
+
+    str txt;
+    int tlen;
+
+    init rex -> str pattern {
+        ok = true;
+        err = "";
+        flags = 0;
+        gcount = 0;
+        pat = pattern;
+        plen = _rex_slen(pattern);
+        ppos = 0;
+        tlen = 0;
+        txt = "";
+        if pattern == null {
+            ok = false;
+            err = "null pattern";
+            end;
+        }
+        int root = _parseAlt();
+        if ok && ppos < plen {
+            _setError("unmatched ')'");
+        }
+        if ok {
+            _compileRoot(root);
+        }
+    }
+
+    void _setError -> str msg {
+        if ok {
+            ok = false;
+            err = msg;
+        }
+    }
+
+    int _peek {
+        if ppos >= plen {
+            return -1;
+        }
+        str pk_pat = pat;
+        int pk_c = (int)pk_pat[ppos];
+        return pk_c;
+    }
+
+    bool _expect -> int ch {
+        str ex_pat = pat;
+        if ppos < plen && (int)ex_pat[ppos] == ch {
+            ppos = ppos + 1;
+            return true;
+        }
+        _setError("missing ')' or ']'");
+        return false;
+    }
+
+    int _newNode -> int k, int a, int b, int c, int d {
+        int i = nk.len;
+        nk.add(k);
+        na.add(a);
+        nb.add(b);
+        nc.add(c);
+        nd.add(d);
+        return i;
+    }
+
+    int _newClass {
+        int base = ctab.len;
+        int i = 0;
+        while i < 256 {
+            ctab.add(0);
+            i = i + 1;
+        }
+        return base;
+    }
+
+    void _addClassByte -> int base, int c {
+        if c >= 0 && c < 256 {
+            ctab.put(base + c, 1);
+        }
+    }
+
+    void _addClassRange -> int base, int lo, int hi {
+        int c = lo;
+        while c <= hi {
+            ctab.put(base + c, 1);
+            c = c + 1;
+        }
+    }
+
+    void _addClassBuiltin -> int base, int code {
+        int c = 0;
+        while c < 256 {
+            if _rex_builtin_hit(code, c) {
+                ctab.put(base + c, 1);
+            }
+            c = c + 1;
+        }
+    }
+
+    int _builtinClass -> int code {
+        int base = _newClass();
+        _addClassBuiltin(base, code);
+        return base;
+    }
+
+    int _readHex2 {
+        str hx_pat = pat;
+        if ppos + 2 > plen {
+            _setError("bad hex escape");
+            return -1;
+        }
+        int h1 = _rex_hex_digit((int)hx_pat[ppos]);
+        int h2 = _rex_hex_digit((int)hx_pat[ppos + 1]);
+        if h1 < 0 || h2 < 0 {
+            _setError("bad hex escape");
+            return -1;
+        }
+        ppos = ppos + 2;
+        return h1 * 16 + h2;
+    }
+
+    int _nameGroup -> str name {
+        int i = 0;
+        while i < gnames.len {
+            if _rex_streq(gnames.get(i), name) {
+                return gnums.get(i);
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    int _parseAlt {
+        int left = _parseConcat();
+        while ok && ppos < plen && _peek() == 124 {
+            ppos = ppos + 1;
+            int right = _parseConcat();
+            left = _newNode(REXK_ALT, left, right, 0, 0);
+        }
+        return left;
+    }
+
+    int _parseConcat {
+        int res = -1;
+        while ok && ppos < plen {
+            int ch = _peek();
+            if ch == 41 || ch == 124 {
+                skip;
+            }
+            int child = _parseRepeat();
+            if !ok {
+                return res;
+            }
+            if res < 0 {
+                res = child;
+            } else {
+                res = _newNode(REXK_CAT, res, child, 0, 0);
+            }
+        }
+        if res < 0 {
+            return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+        }
+        return res;
+    }
+
+    int _parseRepeat {
+        int atom = _parseAtom();
+        if !ok {
+            return atom;
+        }
+        int rmin = 1;
+        int rmax = 1;
+        int has = 0;
+        int c = _peek();
+        if c == 42 {
+            rmin = 0;
+            rmax = -1;
+            ppos = ppos + 1;
+            has = 1;
+        } elif c == 43 {
+            rmin = 1;
+            rmax = -1;
+            ppos = ppos + 1;
+            has = 1;
+        } elif c == 63 {
+            rmin = 0;
+            rmax = 1;
+            ppos = ppos + 1;
+            has = 1;
+        } elif c == 123 {
+            int savepos = ppos;
+            ppos = ppos + 1;
+            int mn = 0;
+            int got = 0;
+            while _rex_isdigit(_peek()) {
+                mn = mn * 10 + (_peek() - 48);
+                ppos = ppos + 1;
+                got = 1;
+            }
+            int mx = mn;
+            if _peek() == 44 {
+                ppos = ppos + 1;
+                if _rex_isdigit(_peek()) {
+                    mx = 0;
+                    while _rex_isdigit(_peek()) {
+                        mx = mx * 10 + (_peek() - 48);
+                        ppos = ppos + 1;
+                    }
+                } else {
+                    mx = -1;
+                }
+            }
+            if got != 0 && _peek() == 125 {
+                ppos = ppos + 1;
+                if mx >= 0 && mx < mn {
+                    _setError("bad repetition range");
+                } else {
+                    rmin = mn;
+                    rmax = mx;
+                    has = 1;
+                }
+            } else {
+                ppos = savepos;
+            }
+        }
+        if !ok {
+            return atom;
+        }
+        if has == 0 {
+            return atom;
+        }
+        int lazy = 0;
+        if _peek() == 63 {
+            lazy = 1;
+            ppos = ppos + 1;
+        }
+        if rmax >= 0 && rmax < rmin {
+            _setError("bad repetition range");
+            return atom;
+        }
+        return _newNode(REXK_REP, rmin, rmax, atom, lazy);
+    }
+
+    int _parseFlagGroup {
+        int savef = flags;
+        int add = 0;
+        int rem = 0;
+        int neg = 0;
+        int done = 0;
+        while done == 0 && ppos < plen {
+            int fc = _peek();
+            if fc == 105 {
+                if neg != 0 { rem = rem | REXF_I; } else { add = add | REXF_I; }
+                ppos = ppos + 1;
+            } elif fc == 109 {
+                if neg != 0 { rem = rem | REXF_M; } else { add = add | REXF_M; }
+                ppos = ppos + 1;
+            } elif fc == 115 {
+                if neg != 0 { rem = rem | REXF_S; } else { add = add | REXF_S; }
+                ppos = ppos + 1;
+            } elif fc == 45 {
+                neg = 1;
+                ppos = ppos + 1;
+            } else {
+                done = 1;
+            }
+        }
+        if _peek() == 58 {
+            ppos = ppos + 1;
+            flags = (flags | add) & (REXF_ALL ^ rem);
+            int child = _parseAlt();
+            flags = savef;
+            _expect(41);
+            return child;
+        }
+        if _peek() == 41 {
+            ppos = ppos + 1;
+            flags = (flags | add) & (REXF_ALL ^ rem);
+            return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+        }
+        _setError("bad flag group");
+        return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+    }
+
+    int _parseEscapeAtom {
+        str es_pat = pat;
+        if ppos >= plen {
+            _setError("trailing backslash");
+            return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+        }
+        int c = (int)es_pat[ppos];
+        ppos = ppos + 1;
+        if c == 100 || c == 68 || c == 119 || c == 87 || c == 115 || c == 83 {
+            int base = _builtinClass(c);
+            return _newNode(REXK_CLASS, base, 0, 0, flags);
+        }
+        if c == 98 || c == 66 {
+            int wb = 0;
+            if c == 66 {
+                wb = 1;
+            }
+            return _newNode(REXK_WORD, wb, 0, 0, 0);
+        }
+        if c == 65 {
+            return _newNode(REXK_BOS, 0, 0, 0, 0);
+        }
+        if c == 122 {
+            return _newNode(REXK_EOS, 0, 0, 0, 0);
+        }
+        if c == 90 {
+            return _newNode(REXK_EOSN, 0, 0, 0, 0);
+        }
+        if c == 120 {
+            int hv = _readHex2();
+            if !ok {
+                return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+            }
+            return _newNode(REXK_CHAR, hv, 0, 0, flags);
+        }
+        if c >= 49 && c <= 57 {
+            return _newNode(REXK_BREF, c - 48, 0, 0, flags);
+        }
+        if c == 107 && ppos < plen && (int)es_pat[ppos] == 60 {
+            ppos = ppos + 1;
+            int ns = ppos;
+            while ppos < plen && (int)es_pat[ppos] != 62 {
+                ppos = ppos + 1;
+            }
+            if ppos >= plen {
+                _setError("bad named reference");
+                return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+            }
+            str nm = _rex_slice(pat, ns, ppos - ns);
+            ppos = ppos + 1;
+            int g = _nameGroup(nm);
+            if g < 0 {
+                _setError("unknown group name");
+                return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+            }
+            return _newNode(REXK_BREF, g, 0, 0, flags);
+        }
+        int b = _rex_escape_byte(c);
+        return _newNode(REXK_CHAR, b, 0, 0, flags);
+    }
+
+    int _parseClass {
+        str cl_pat = pat;
+        int neg = 0;
+        if _peek() == 94 {
+            neg = 1;
+            ppos = ppos + 1;
+        }
+        int base = _newClass();
+        int first = 1;
+        int closed = 0;
+        while ok && ppos < plen && closed == 0 {
+            if _peek() == 93 && first == 0 {
+                ppos = ppos + 1;
+                closed = 1;
+            } else {
+                first = 0;
+                int is_set = 0;
+                int setcode = 0;
+                int b1 = 0;
+                if _peek() == 92 {
+                    ppos = ppos + 1;
+                    if ppos >= plen {
+                        _setError("trailing backslash in class");
+                        return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+                    }
+                    int ec = (int)cl_pat[ppos];
+                    ppos = ppos + 1;
+                    if ec == 100 || ec == 68 || ec == 119 || ec == 87 || ec == 115 || ec == 83 {
+                        is_set = 1;
+                        setcode = ec;
+                    } elif ec == 120 {
+                        b1 = _readHex2();
+                    } else {
+                        b1 = _rex_escape_byte(ec);
+                    }
+                } else {
+                    b1 = _peek();
+                    ppos = ppos + 1;
+                }
+                if ok && is_set != 0 {
+                    _addClassBuiltin(base, setcode);
+                } elif ok {
+                    int dashed = 0;
+                    if _peek() == 45 && ppos + 1 < plen && (int)cl_pat[ppos + 1] != 93 {
+                        dashed = 1;
+                    }
+                    if dashed != 0 {
+                        ppos = ppos + 1;
+                        int b2 = 0;
+                        int b2ok = 1;
+                        if _peek() == 92 {
+                            ppos = ppos + 1;
+                            if ppos >= plen {
+                                _setError("trailing backslash in class");
+                                return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+                            }
+                            int ec2 = (int)cl_pat[ppos];
+                            ppos = ppos + 1;
+                            if ec2 == 120 {
+                                b2 = _readHex2();
+                            } elif ec2 == 100 || ec2 == 68 || ec2 == 119 || ec2 == 87 || ec2 == 115 || ec2 == 83 {
+                                _setError("class escape in range");
+                                b2ok = 0;
+                            } else {
+                                b2 = _rex_escape_byte(ec2);
+                            }
+                        } else {
+                            b2 = _peek();
+                            ppos = ppos + 1;
+                        }
+                        if ok && b2ok != 0 {
+                            if b2 < b1 {
+                                _setError("bad character range");
+                            } else {
+                                _addClassRange(base, b1, b2);
+                            }
+                        }
+                    } else {
+                        _addClassByte(base, b1);
+                    }
+                }
+            }
+        }
+        if ok && closed == 0 {
+            _setError("unterminated character class");
+        }
+        if !ok {
+            return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+        }
+        if neg != 0 {
+            int c = 0;
+            while c < 256 {
+                if ctab.get(base + c) == 0 {
+                    ctab.put(base + c, 1);
+                } else {
+                    ctab.put(base + c, 0);
+                }
+                c = c + 1;
+            }
+        }
+        return _newNode(REXK_CLASS, base, 0, 0, flags);
+    }
+
+    int _parseAtom {
+        int c = _peek();
+        if c < 0 {
+            return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+        }
+        if c == 40 {
+            ppos = ppos + 1;
+            if _peek() == 63 {
+                ppos = ppos + 1;
+                int q = _peek();
+                if q == 58 {
+                    ppos = ppos + 1;
+                    int sf = flags;
+                    int child = _parseAlt();
+                    flags = sf;
+                    _expect(41);
+                    return child;
+                } elif q == 61 {
+                    ppos = ppos + 1;
+                    int sf = flags;
+                    int child = _parseAlt();
+                    flags = sf;
+                    _expect(41);
+                    return _newNode(REXK_LOOK, 1, child, 0, 0);
+                } elif q == 33 {
+                    ppos = ppos + 1;
+                    int sf = flags;
+                    int child = _parseAlt();
+                    flags = sf;
+                    _expect(41);
+                    return _newNode(REXK_LOOK, 2, child, 0, 0);
+                } elif q == 62 {
+                    ppos = ppos + 1;
+                    int sf = flags;
+                    int child = _parseAlt();
+                    flags = sf;
+                    _expect(41);
+                    return _newNode(REXK_ATOM, child, 0, 0, 0);
+                } elif q == 35 {
+                    ppos = ppos + 1;
+                    while ppos < plen && _peek() != 41 {
+                        ppos = ppos + 1;
+                    }
+                    _expect(41);
+                    return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+                } elif q == 60 {
+                    ppos = ppos + 1;
+                    int lc = _peek();
+                    if lc == 61 {
+                        ppos = ppos + 1;
+                        int sf = flags;
+                        int child = _parseAlt();
+                        flags = sf;
+                        _expect(41);
+                        return _newNode(REXK_LOOK, 3, child, 0, 0);
+                    } elif lc == 33 {
+                        ppos = ppos + 1;
+                        int sf = flags;
+                        int child = _parseAlt();
+                        flags = sf;
+                        _expect(41);
+                        return _newNode(REXK_LOOK, 4, child, 0, 0);
+                    }
+                    int ns = ppos;
+                    while ppos < plen && _peek() != 62 {
+                        ppos = ppos + 1;
+                    }
+                    if ppos >= plen {
+                        _setError("bad named group");
+                        return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+                    }
+                    str nm = _rex_slice(pat, ns, ppos - ns);
+                    ppos = ppos + 1;
+                    int ng = gcount + 1;
+                    if ng > REX_MAX_GROUP {
+                        _setError("too many groups");
+                        return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+                    }
+                    gcount = ng;
+                    gnames.add(nm);
+                    gnums.add(ng);
+                    int sf = flags;
+                    int child = _parseAlt();
+                    flags = sf;
+                    _expect(41);
+                    return _newNode(REXK_CAP, ng, child, 0, 0);
+                } elif q == 105 || q == 109 || q == 115 || q == 45 {
+                    return _parseFlagGroup();
+                }
+                _setError("unsupported (? group");
+                return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+            }
+            int cg = gcount + 1;
+            if cg > REX_MAX_GROUP {
+                _setError("too many groups");
+                return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+            }
+            gcount = cg;
+            int sf = flags;
+            int child = _parseAlt();
+            flags = sf;
+            _expect(41);
+            return _newNode(REXK_CAP, cg, child, 0, 0);
+        }
+        if c == 91 {
+            ppos = ppos + 1;
+            return _parseClass();
+        }
+        if c == 46 {
+            ppos = ppos + 1;
+            return _newNode(REXK_ANY, 0, 0, 0, flags);
+        }
+        if c == 94 {
+            ppos = ppos + 1;
+            return _newNode(REXK_BOL, 0, 0, 0, flags);
+        }
+        if c == 36 {
+            ppos = ppos + 1;
+            return _newNode(REXK_EOL, 0, 0, 0, flags);
+        }
+        if c == 92 {
+            ppos = ppos + 1;
+            return _parseEscapeAtom();
+        }
+        if c == 42 || c == 43 || c == 63 {
+            _setError("quantifier without atom");
+            return _newNode(REXK_EMPTY, 0, 0, 0, 0);
+        }
+        ppos = ppos + 1;
+        return _newNode(REXK_CHAR, c, 0, 0, flags);
+    }
+
+    int _emit -> int o, int a, int b, int c {
+        int i = op.len;
+        op.add(o);
+        xa.add(a);
+        xb.add(b);
+        xc.add(c);
+        return i;
+    }
+
+    void _compileStar -> int child, int lazy {
+        int sp = _emit(REXO_SPLIT, 0, 0, 0);
+        int body = op.len;
+        _compileNode(child);
+        _emit(REXO_JMP, sp, 0, 0);
+        int after = op.len;
+        if lazy != 0 {
+            xa.put(sp, after);
+            xb.put(sp, body);
+        } else {
+            xa.put(sp, body);
+            xb.put(sp, after);
+        }
+    }
+
+    void _compileOptional -> int child, int lazy {
+        int sp = _emit(REXO_SPLIT, 0, 0, 0);
+        int body = op.len;
+        _compileNode(child);
+        int after = op.len;
+        if lazy != 0 {
+            xa.put(sp, after);
+            xb.put(sp, body);
+        } else {
+            xa.put(sp, body);
+            xb.put(sp, after);
+        }
+    }
+
+    void _compileNode -> int node {
+        int kd = nk.get(node);
+        if kd == REXK_CHAR {
+            _emit(REXO_CHAR, na.get(node), 0, nd.get(node));
+        } elif kd == REXK_ANY {
+            _emit(REXO_ANY, 0, 0, nd.get(node));
+        } elif kd == REXK_CLASS {
+            _emit(REXO_CLASS, na.get(node), 0, nd.get(node));
+        } elif kd == REXK_CAT {
+            _compileNode(na.get(node));
+            _compileNode(nb.get(node));
+        } elif kd == REXK_ALT {
+            int sp = _emit(REXO_SPLIT, 0, 0, 0);
+            int ls = op.len;
+            _compileNode(na.get(node));
+            int jp = _emit(REXO_JMP, 0, 0, 0);
+            int rs = op.len;
+            _compileNode(nb.get(node));
+            int after = op.len;
+            xa.put(sp, ls);
+            xb.put(sp, rs);
+            xa.put(jp, after);
+        } elif kd == REXK_REP {
+            int mn = na.get(node);
+            int mx = nb.get(node);
+            int child = nc.get(node);
+            int lazy = nd.get(node);
+            int i = 0;
+            while i < mn {
+                _compileNode(child);
+                i = i + 1;
+            }
+            if mx < 0 {
+                _compileStar(child, lazy);
+            } else {
+                while i < mx {
+                    _compileOptional(child, lazy);
+                    i = i + 1;
+                }
+            }
+        } elif kd == REXK_CAP {
+            int g = na.get(node);
+            _emit(REXO_SAVE, 2 * g, 0, 0);
+            _compileNode(nb.get(node));
+            _emit(REXO_SAVE, 2 * g + 1, 0, 0);
+        } elif kd == REXK_LOOK {
+            int lk = _emit(REXO_LOOK, 0, 0, na.get(node));
+            int ss = op.len;
+            _compileNode(nb.get(node));
+            int se = op.len;
+            xa.put(lk, ss);
+            xb.put(lk, se);
+        } elif kd == REXK_ATOM {
+            int at = _emit(REXO_ATOMIC, 0, 0, 0);
+            int ss = op.len;
+            _compileNode(na.get(node));
+            int se = op.len;
+            xa.put(at, ss);
+            xb.put(at, se);
+        } elif kd == REXK_BREF {
+            _emit(REXO_BACKREF, na.get(node), 0, nd.get(node));
+        } elif kd == REXK_BOL {
+            _emit(REXO_BOL, nd.get(node), 0, 0);
+        } elif kd == REXK_EOL {
+            _emit(REXO_EOL, nd.get(node), 0, 0);
+        } elif kd == REXK_BOS {
+            _emit(REXO_BOS, 0, 0, 0);
+        } elif kd == REXK_EOS {
+            _emit(REXO_EOS, 0, 0, 0);
+        } elif kd == REXK_EOSN {
+            _emit(REXO_EOSN, 0, 0, 0);
+        } elif kd == REXK_WORD {
+            _emit(REXO_WORDB, na.get(node), 0, 0);
+        }
+    }
+
+    void _compileRoot -> int root {
+        _emit(REXO_SAVE, 0, 0, 0);
+        _compileNode(root);
+        _emit(REXO_SAVE, 1, 0, 0);
+        int need = 2 * (gcount + 1);
+        int i = 0;
+        while i < need {
+            caps.add(-1);
+            i = i + 1;
+        }
+    }
+
+    void _resetCaps {
+        int i = 0;
+        while i < caps.len {
+            caps.put(i, -1);
+            i = i + 1;
+        }
+    }
+
+    int _run -> int pc, int pos, int stop, int target {
+        str rn_txt = txt;
+        if pc == stop {
+            if target < 0 {
+                return pos;
+            }
+            if pos == target {
+                return pos;
+            }
+            return -1;
+        }
+        if pc < 0 || pc >= op.len {
+            return -1;
+        }
+        int ro = op.get(pc);
+        int rn_bak[64];
+        if ro == REXO_CHAR {
+            if pos >= tlen {
+                return -1;
+            }
+            int ch = (int)rn_txt[pos];
+            if _rex_ieq(ch, xa.get(pc), xc.get(pc)) {
+                return _run(pc + 1, pos + 1, stop, target);
+            }
+            return -1;
+        } elif ro == REXO_ANY {
+            if pos >= tlen {
+                return -1;
+            }
+            if (xc.get(pc) & REXF_S) == 0 && (int)rn_txt[pos] == 10 {
+                return -1;
+            }
+            return _run(pc + 1, pos + 1, stop, target);
+        } elif ro == REXO_CLASS {
+            if pos >= tlen {
+                return -1;
+            }
+            int ch = (int)rn_txt[pos];
+            int base = xa.get(pc);
+            int hit = 0;
+            if ctab.get(base + ch) != 0 {
+                hit = 1;
+            }
+            if hit == 0 && (xc.get(pc) & REXF_I) != 0 {
+                int lo = _rex_lower(ch);
+                int up = _rex_upper(ch);
+                if ctab.get(base + lo) != 0 || ctab.get(base + up) != 0 {
+                    hit = 1;
+                }
+            }
+            if hit != 0 {
+                return _run(pc + 1, pos + 1, stop, target);
+            }
+            return -1;
+        } elif ro == REXO_SPLIT {
+            int ncap = caps.len;
+            int bi = 0;
+            while bi < ncap {
+                rn_bak[bi] = caps.get(bi);
+                bi = bi + 1;
+            }
+            int res = _run(xa.get(pc), pos, stop, target);
+            if res >= 0 {
+                return res;
+            }
+            bi = 0;
+            while bi < ncap {
+                caps.put(bi, rn_bak[bi]);
+                bi = bi + 1;
+            }
+            res = _run(xb.get(pc), pos, stop, target);
+            if res >= 0 {
+                return res;
+            }
+            bi = 0;
+            while bi < ncap {
+                caps.put(bi, rn_bak[bi]);
+                bi = bi + 1;
+            }
+            return -1;
+        } elif ro == REXO_JMP {
+            return _run(xa.get(pc), pos, stop, target);
+        } elif ro == REXO_SAVE {
+            int slot = xa.get(pc);
+            int old = caps.get(slot);
+            caps.put(slot, pos);
+            int res = _run(pc + 1, pos, stop, target);
+            if res < 0 {
+                caps.put(slot, old);
+            }
+            return res;
+        } elif ro == REXO_BACKREF {
+            int g = xa.get(pc);
+            int gs = caps.get(2 * g);
+            int ge = caps.get(2 * g + 1);
+            if gs < 0 || ge < gs {
+                return -1;
+            }
+            int glen = ge - gs;
+            if pos + glen > tlen {
+                return -1;
+            }
+            int j = 0;
+            int same = 1;
+            while j < glen && same != 0 {
+                if !_rex_ieq((int)rn_txt[gs + j], (int)rn_txt[pos + j], xc.get(pc)) {
+                    same = 0;
+                }
+                j = j + 1;
+            }
+            if same == 0 {
+                return -1;
+            }
+            return _run(pc + 1, pos + glen, stop, target);
+        } elif ro == REXO_BOL {
+            int fl = xa.get(pc);
+            int okb = 0;
+            if pos == 0 {
+                okb = 1;
+            } elif (fl & REXF_M) != 0 && pos > 0 && (int)rn_txt[pos - 1] == 10 {
+                okb = 1;
+            }
+            if okb != 0 {
+                return _run(pc + 1, pos, stop, target);
+            }
+            return -1;
+        } elif ro == REXO_EOL {
+            int fl = xa.get(pc);
+            int oke = 0;
+            if pos == tlen {
+                oke = 1;
+            } elif (fl & REXF_M) != 0 && pos < tlen && (int)rn_txt[pos] == 10 {
+                oke = 1;
+            }
+            if oke != 0 {
+                return _run(pc + 1, pos, stop, target);
+            }
+            return -1;
+        } elif ro == REXO_BOS {
+            if pos == 0 {
+                return _run(pc + 1, pos, stop, target);
+            }
+            return -1;
+        } elif ro == REXO_EOS {
+            if pos == tlen {
+                return _run(pc + 1, pos, stop, target);
+            }
+            return -1;
+        } elif ro == REXO_EOSN {
+            int oke = 0;
+            if pos == tlen {
+                oke = 1;
+            } elif pos == tlen - 1 && (int)rn_txt[pos] == 10 {
+                oke = 1;
+            }
+            if oke != 0 {
+                return _run(pc + 1, pos, stop, target);
+            }
+            return -1;
+        } elif ro == REXO_WORDB {
+            int before = 0;
+            int after = 0;
+            if pos > 0 && _rex_isword((int)rn_txt[pos - 1]) {
+                before = 1;
+            }
+            if pos < tlen && _rex_isword((int)rn_txt[pos]) {
+                after = 1;
+            }
+            int bound = 0;
+            if before != after {
+                bound = 1;
+            }
+            int want = xa.get(pc);
+            if want == 0 && bound != 0 {
+                return _run(pc + 1, pos, stop, target);
+            }
+            if want != 0 && bound == 0 {
+                return _run(pc + 1, pos, stop, target);
+            }
+            return -1;
+        } elif ro == REXO_ATOMIC {
+            int ncap = caps.len;
+            int bi = 0;
+            while bi < ncap {
+                rn_bak[bi] = caps.get(bi);
+                bi = bi + 1;
+            }
+            int ar = _run(xa.get(pc), pos, xb.get(pc), -1);
+            if ar < 0 {
+                bi = 0;
+                while bi < ncap {
+                    caps.put(bi, rn_bak[bi]);
+                    bi = bi + 1;
+                }
+                return -1;
+            }
+            int out = _run(xb.get(pc), ar, stop, target);
+            if out < 0 {
+                bi = 0;
+                while bi < ncap {
+                    caps.put(bi, rn_bak[bi]);
+                    bi = bi + 1;
+                }
+            }
+            return out;
+        } elif ro == REXO_LOOK {
+            int kd = xc.get(pc);
+            int ncap = caps.len;
+            int bi = 0;
+            while bi < ncap {
+                rn_bak[bi] = caps.get(bi);
+                bi = bi + 1;
+            }
+            if kd == 1 || kd == 2 {
+                int lr = _run(xa.get(pc), pos, xb.get(pc), -1);
+                if kd == 1 {
+                    if lr < 0 {
+                        bi = 0;
+                        while bi < ncap {
+                            caps.put(bi, rn_bak[bi]);
+                            bi = bi + 1;
+                        }
+                        return -1;
+                    }
+                    int out = _run(xb.get(pc), pos, stop, target);
+                    if out < 0 {
+                        bi = 0;
+                        while bi < ncap {
+                            caps.put(bi, rn_bak[bi]);
+                            bi = bi + 1;
+                        }
+                    }
+                    return out;
+                }
+                bi = 0;
+                while bi < ncap {
+                    caps.put(bi, rn_bak[bi]);
+                    bi = bi + 1;
+                }
+                if lr >= 0 {
+                    return -1;
+                }
+                return _run(xb.get(pc), pos, stop, target);
+            }
+            int found = 0;
+            int st = pos;
+            while st >= 0 && found == 0 {
+                int lr = _run(xa.get(pc), st, xb.get(pc), pos);
+                if lr >= 0 {
+                    found = 1;
+                } else {
+                    bi = 0;
+                    while bi < ncap {
+                        caps.put(bi, rn_bak[bi]);
+                        bi = bi + 1;
+                    }
+                    st = st - 1;
+                }
+            }
+            if kd == 3 {
+                if found == 0 {
+                    bi = 0;
+                    while bi < ncap {
+                        caps.put(bi, rn_bak[bi]);
+                        bi = bi + 1;
+                    }
+                    return -1;
+                }
+                int out = _run(xb.get(pc), pos, stop, target);
+                if out < 0 {
+                    bi = 0;
+                    while bi < ncap {
+                        caps.put(bi, rn_bak[bi]);
+                        bi = bi + 1;
+                    }
+                }
+                return out;
+            }
+            bi = 0;
+            while bi < ncap {
+                caps.put(bi, rn_bak[bi]);
+                bi = bi + 1;
+            }
+            if found != 0 {
+                return -1;
+            }
+            return _run(xb.get(pc), pos, stop, target);
+        }
+        return -1;
+    }
+
+    int _matchAt -> str text, int start {
+        if !ok {
+            return -1;
+        }
+        txt = text;
+        tlen = _rex_slen(text);
+        if start < 0 || start > tlen {
+            return -1;
+        }
+        _resetCaps();
+        return _run(0, start, op.len, -1);
+    }
+
+    bool match -> str text {
+        if !ok {
+            return false;
+        }
+        int total = _rex_slen(text);
+        int fin = _matchAt(text, 0);
+        return fin >= 0 && fin == total;
+    }
+
+    bool search -> str text {
+        return findFrom(text, 0) >= 0;
+    }
+
+    int find -> str text {
+        return findFrom(text, 0);
+    }
+
+    int findFrom -> str text, int from {
+        if !ok {
+            return -1;
+        }
+        int total = _rex_slen(text);
+        if from < 0 {
+            from = 0;
+        }
+        if from > total {
+            return -1;
+        }
+        int i = from;
+        while i <= total {
+            int e = _matchAt(text, i);
+            if e >= 0 {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    int groupCount {
+        return gcount;
+    }
+
+    str error {
+        return err;
+    }
+
+    str _groupText -> str text, int g {
+        if g < 0 || g > gcount {
+            return "";
+        }
+        int gs = caps.get(2 * g);
+        int ge = caps.get(2 * g + 1);
+        if gs < 0 || ge < gs {
+            return "";
+        }
+        strbuf gb;
+        int i = gs;
+        while i < ge {
+            gb.addChar(text[i]);
+            i = i + 1;
+        }
+        str out = gb.copyStr();
+        gb.release();
+        return out;
+    }
+
+    vector(str) groups -> str text {
+        vector(str) gr;
+        int i = 0;
+        int need = gcount + 1;
+        while i < need {
+            gr.add("");
+            i = i + 1;
+        }
+        int start = findFrom(text, 0);
+        if start >= 0 {
+            i = 0;
+            while i < need {
+                gr.put(i, _groupText(text, i));
+                i = i + 1;
+            }
+        }
+        return gr;
+    }
+
+    str _expand -> str repl, str text {
+        strbuf ex;
+        int n = _rex_slen(repl);
+        int i = 0;
+        while i < n {
+            int c = (int)repl[i];
+            if c == 36 && i + 1 < n {
+                int d = (int)repl[i + 1];
+                if d >= 48 && d <= 57 {
+                    ex.add(_groupText(text, d - 48));
+                    i = i + 2;
+                } elif d == 36 {
+                    ex.addChar((char)36);
+                    i = i + 2;
+                } else {
+                    ex.addChar((char)c);
+                    i = i + 1;
+                }
+            } else {
+                ex.addChar((char)c);
+                i = i + 1;
+            }
+        }
+        str out = ex.copyStr();
+        ex.release();
+        return out;
+    }
+
+    str replaceAll -> str text, str repl {
+        if !ok {
+            return text;
+        }
+        strbuf ro;
+        int total = _rex_slen(text);
+        int last = 0;
+        int search = 0;
+        int done = 0;
+        while done == 0 && search <= total {
+            int ms = findFrom(text, search);
+            if ms < 0 {
+                done = 1;
+            } else {
+                int me = _matchAt(text, ms);
+                int i = last;
+                while i < ms {
+                    ro.addChar(text[i]);
+                    i = i + 1;
+                }
+                ro.add(_expand(repl, text));
+                last = me;
+                if me == ms {
+                    if ms >= total {
+                        done = 1;
+                    } else {
+                        search = ms + 1;
+                    }
+                } else {
+                    search = me;
+                }
+            }
+        }
+        int i = last;
+        while i < total {
+            ro.addChar(text[i]);
+            i = i + 1;
+        }
+        str out = ro.copyStr();
+        ro.release();
+        return out;
+    }
+
+    str replaceFirst -> str text, str repl {
+        if !ok {
+            return text;
+        }
+        int ms = findFrom(text, 0);
+        if ms < 0 {
+            return text;
+        }
+        int me = _matchAt(text, ms);
+        strbuf ro;
+        int total = _rex_slen(text);
+        int i = 0;
+        while i < ms {
+            ro.addChar(text[i]);
+            i = i + 1;
+        }
+        ro.add(_expand(repl, text));
+        i = me;
+        while i < total {
+            ro.addChar(text[i]);
+            i = i + 1;
+        }
+        str out = ro.copyStr();
+        ro.release();
+        return out;
+    }
+};
+
+bool rex_match -> str pattern, str text {
+    rex r = pattern;
+    return r.match(text);
+}
+
+bool rex_search -> str pattern, str text {
+    rex r = pattern;
+    return r.search(text);
+}
+
+int rex_find -> str pattern, str text {
+    rex r = pattern;
+    return r.find(text);
+}
+
+str rex_replace -> str pattern, str text, str replacement {
+    rex r = pattern;
+    return r.replaceAll(text, replacement);
+}

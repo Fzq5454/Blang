@@ -1,0 +1,33 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/format: printf-style formatted output through libbprintf.dll.
+ ~
+ ~  printf takes a format string and a variadic any pack, parses it in the
+ ~  runtime and calls the typed _printf_* writers for strings, signed and
+ ~  unsigned integers, floats with a requested precision, characters and
+ ~  pointers. The _printf_* functions write through the runtime's output buffer.
+ ~!
+
+#once
+
+#bto -dbprintf
+
+stub void printf -> str fmt, any args...;
+
+stub void _printf_s -> str s;
+
+stub void _printf_d -> int n;
+
+stub void _printf_l -> longlong n;
+
+!!! The unsigned verbs: `%u` reads a 32-bit slot as unsigned, `%lu` / `%llu` a
+!!! 64-bit one, so the value of `-1` prints as 4294967295 or 18446744073709551615.
+stub void _printf_u -> int n;
+
+stub void _printf_ul -> longlong n;
+
+stub void _printf_f -> float f, int prec;
+
+stub void _printf_c -> char c;
+
+stub void _printf_p -> @void p, int prec;

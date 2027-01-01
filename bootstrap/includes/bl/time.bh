@@ -1,0 +1,1029 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/time: durations, instants, civil date/time, time zones and clocks.
+ ~
+ ~  duration is a signed count of nanoseconds. timepoint is a UTC instant stored
+ ~  as Unix seconds plus 0..999999999 nanoseconds. datetime is a proleptic
+ ~  Gregorian calendar value without a zone. timezone wraps Windows' installed
+ ~  time-zone data, including daylight saving rules, with fixed-offset and UTC
+ ~  helpers.
+ ~
+ ~  systemClockNow reads the wall clock, steadyClockNow reads the monotonic
+ ~  performance counter and highResolutionClockNow is the same clock on Windows.
+ ~  sleepFor and sleepUntil wait on them. Formatting follows
+ ~  "YYYY/MM/DD HH:MM:SS"; ISO output uses T and optional 9-digit fractional
+ ~  seconds.
+ ~!
+
+#once
+
+#bto -system kernel32a
+#bto -system advapi32
+
+#head "vector"
+#head "strbuf"
+#head "stdsrt"
+
+local int _tm_strlen -> str s {
+    if s == null {
+        return 0;
+    }
+    int i = 0;
+    while s[i] != (char)0 {
+        i = i + 1;
+    }
+    return i;
+}
+
+local bool _tm_streq -> str a, str b {
+    if a == null || b == null {
+        return false;
+    }
+    int i = 0;
+    while a[i] != (char)0 && b[i] != (char)0 {
+        if a[i] != b[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    if a[i] == (char)0 && b[i] == (char)0 {
+        return true;
+    }
+    return false;
+}
+
+local str _tm_pad -> int v, int width {
+    if v < 0 {
+        return (str)v;
+    }
+    str s = (str)v;
+    int n = _tm_strlen(s);
+    while n < width {
+        s = "0" + s;
+        n = n + 1;
+    }
+    return s;
+}
+
+local longlong _tm_floordiv -> longlong a, longlong b {
+    longlong q = a / b;
+    longlong r = a % b;
+    if r != 0 && ((r < 0) != (b < 0)) {
+        q = q - 1;
+    }
+    return q;
+}
+
+local int _tm_is_leap -> int year {
+    if year % 4 != 0 {
+        return 0;
+    }
+    if year % 100 == 0 && year % 400 != 0 {
+        return 0;
+    }
+    return 1;
+}
+
+local int _tm_days_in_month -> int year, int month {
+    if month < 1 || month > 12 {
+        return 0;
+    }
+    if month == 2 {
+        if _tm_is_leap(year) != 0 {
+            return 29;
+        }
+        return 28;
+    }
+    if month == 4 || month == 6 || month == 9 || month == 11 {
+        return 30;
+    }
+    return 31;
+}
+
+local longlong _tm_days_from_civil -> int year, int month, int day {
+    longlong tm_y = (longlong)year;
+    longlong tm_m = (longlong)month;
+    if tm_m <= 2 {
+        tm_y = tm_y - 1;
+    }
+    longlong tm_era = _tm_floordiv(tm_y, 400);
+    longlong tm_yoe = tm_y - tm_era * 400;
+    longlong tm_doy = (153 * (tm_m + (tm_m > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+    longlong tm_doe = tm_yoe * 365 + tm_yoe / 4 - tm_yoe / 100 + tm_doy;
+    return tm_era * 146097 + tm_doe - 719468;
+}
+
+local void _tm_civil_from_days -> longlong days, @int year, @int month, @int day {
+    longlong tm_z = days + 719468;
+    longlong tm_era = _tm_floordiv(tm_z, 146097);
+    longlong tm_doe = tm_z - tm_era * 146097;
+    longlong tm_yoe = (tm_doe - tm_doe / 1460 + tm_doe / 36524 - tm_doe / 146096) / 365;
+    longlong tm_y = tm_yoe + tm_era * 400;
+    longlong tm_doy = tm_doe - (365 * tm_yoe + tm_yoe / 4 - tm_yoe / 100);
+    longlong tm_mp = (5 * tm_doy + 2) / 153;
+    longlong tm_d = tm_doy - (153 * tm_mp + 2) / 5 + 1;
+    longlong tm_m = tm_mp + (tm_mp < 10 ? 3 : -9);
+    tm_y = tm_y + (tm_m <= 2 ? 1 : 0);
+    $year = (int)tm_y;
+    $month = (int)tm_m;
+    $day = (int)tm_d;
+}
+
+local longlong _tm_epoch_seconds -> int year, int month, int day, int hour, int minute, int second {
+    longlong tm_days = _tm_days_from_civil(year, month, day);
+    return tm_days * 86400 + (longlong)hour * 3600 + (longlong)minute * 60 + second;
+}
+
+local void _tm_from_epoch_seconds -> longlong sec, @int year, @int month, @int day, @int hour, @int minute, @int second {
+    longlong tm_days = _tm_floordiv(sec, 86400);
+    longlong tm_rem = sec - tm_days * 86400;
+    int tm_y = 0;
+    int tm_m = 0;
+    int tm_d = 0;
+    _tm_civil_from_days(tm_days, @tm_y, @tm_m, @tm_d);
+    int tm_h = (int)(tm_rem / 3600);
+    tm_rem = tm_rem - (longlong)tm_h * 3600;
+    int tm_mi = (int)(tm_rem / 60);
+    tm_rem = tm_rem - (longlong)tm_mi * 60;
+    $year = tm_y;
+    $month = tm_m;
+    $day = tm_d;
+    $hour = tm_h;
+    $minute = tm_mi;
+    $second = (int)tm_rem;
+}
+
+local str _tm_format_fields -> int year, int month, int day, int hour, int minute, int second {
+    return _tm_pad(year, 4) + "-" + _tm_pad(month, 2) + "-" + _tm_pad(day, 2) + " " +
+           _tm_pad(hour, 2) + ":" + _tm_pad(minute, 2) + ":" + _tm_pad(second, 2);
+}
+
+local str _tm_format_utc -> longlong sec {
+    int tm_y = 0;
+    int tm_mo = 0;
+    int tm_d = 0;
+    int tm_h = 0;
+    int tm_mi = 0;
+    int tm_s = 0;
+    _tm_from_epoch_seconds(sec, @tm_y, @tm_mo, @tm_d, @tm_h, @tm_mi, @tm_s);
+    return _tm_format_fields(tm_y, tm_mo, tm_d, tm_h, tm_mi, tm_s);
+}
+
+local int _tm_get16 -> @char p, int off {
+    int tm_lo = (int)p[off] & 255;
+    int tm_hi = (int)p[off + 1] & 255;
+    return tm_lo | (tm_hi << 8);
+}
+
+local int _tm_get32 -> @char p, int off {
+    utype int tm_v = (utype int)((int)p[off] & 255);
+    tm_v = tm_v | ((utype int)((int)p[off + 1] & 255) << 8);
+    tm_v = tm_v | ((utype int)((int)p[off + 2] & 255) << 16);
+    tm_v = tm_v | ((utype int)((int)p[off + 3] & 255) << 24);
+    return (int)tm_v;
+}
+
+local void _tm_put16 -> @char p, int off, int v {
+    p[off] = (char)(v & 255);
+    p[off + 1] = (char)((v >> 8) & 255);
+}
+
+local void _tm_fill_systemtime -> @char st, longlong sec, int nanos {
+    int tm_y = 0;
+    int tm_mo = 0;
+    int tm_d = 0;
+    int tm_h = 0;
+    int tm_mi = 0;
+    int tm_s = 0;
+    _tm_from_epoch_seconds(sec, @tm_y, @tm_mo, @tm_d, @tm_h, @tm_mi, @tm_s);
+    _tm_put16(st, 0, tm_y);
+    _tm_put16(st, 2, tm_mo);
+    _tm_put16(st, 4, 0);
+    _tm_put16(st, 6, tm_d);
+    _tm_put16(st, 8, tm_h);
+    _tm_put16(st, 10, tm_mi);
+    _tm_put16(st, 12, tm_s);
+    _tm_put16(st, 14, nanos / 1000000);
+}
+
+local str _tm_format_local -> longlong sec {
+    longlong tm_ticks = sec * 10000000 + 116444736000000000;
+    longlong tm_local = 0;
+    if FileTimeToLocalFileTime(@tm_ticks, @tm_local) == 0 {
+        return "";
+    }
+    char tm_st[16];
+    @void tm_sp = (@void)tm_st;
+    if FileTimeToSystemTime(@tm_local, tm_sp) == 0 {
+        return "";
+    }
+    @char tm_bp = (@char)tm_st;
+    int tm_y = _tm_get16(tm_bp, 0);
+    int tm_mo = _tm_get16(tm_bp, 2);
+    int tm_d = _tm_get16(tm_bp, 6);
+    int tm_h = _tm_get16(tm_bp, 8);
+    int tm_mi = _tm_get16(tm_bp, 10);
+    int tm_s = _tm_get16(tm_bp, 12);
+    return _tm_format_fields(tm_y, tm_mo, tm_d, tm_h, tm_mi, tm_s);
+}
+
+local str _tm_utf16_name -> @char p, int off {
+    strbuf tm_sb;
+    int tm_i = 0;
+    while tm_i < 128 {
+        int tm_ch = (int)p[off + tm_i * 2] & 255;
+        if tm_ch == 0 {
+            tm_i = 128;
+        } else {
+            tm_sb.addChar((char)tm_ch);
+            tm_i = tm_i + 1;
+        }
+    }
+    return tm_sb.copyStr();
+}
+
+type duration {
+    longlong ns;
+
+    init duration -> int value {
+        ns = value;
+    }
+
+    duration operator + -> duration b {
+        duration du_a;
+        du_a.ns = ns + b.ns;
+        return du_a;
+    }
+
+    duration operator - -> duration b {
+        duration du_s;
+        du_s.ns = ns - b.ns;
+        return du_s;
+    }
+
+    duration operator - {
+        duration du_n;
+        du_n.ns = -ns;
+        return du_n;
+    }
+
+    duration operator * -> longlong factor {
+        duration du_m;
+        du_m.ns = ns * factor;
+        return du_m;
+    }
+
+    int operator == -> duration b {
+        if ns == b.ns { return 1; }
+        return 0;
+    }
+
+    int operator != -> duration b {
+        if ns != b.ns { return 1; }
+        return 0;
+    }
+
+    int operator < -> duration b {
+        if ns < b.ns { return 1; }
+        return 0;
+    }
+
+    int operator <= -> duration b {
+        if ns <= b.ns { return 1; }
+        return 0;
+    }
+
+    int operator > -> duration b {
+        if ns > b.ns { return 1; }
+        return 0;
+    }
+
+    int operator >= -> duration b {
+        if ns >= b.ns { return 1; }
+        return 0;
+    }
+
+    bool isZero {
+        return ns == 0;
+    }
+
+    bool isNegative {
+        return ns < 0;
+    }
+
+    duration abs {
+        duration du_a;
+        if ns < 0 {
+            du_a.ns = -ns;
+        } else {
+            du_a.ns = ns;
+        }
+        return du_a;
+    }
+
+    float toSeconds {
+        return (float)ns / 1000000000.0;
+    }
+
+    longlong toMilliseconds {
+        return ns / 1000000;
+    }
+
+    longlong toMicroseconds {
+        return ns / 1000;
+    }
+};
+
+duration nanoseconds -> longlong n {
+    duration tm_d;
+    tm_d.ns = n;
+    return tm_d;
+}
+
+duration microseconds -> longlong n {
+    duration tm_d;
+    tm_d.ns = n * 1000;
+    return tm_d;
+}
+
+duration milliseconds -> longlong n {
+    duration tm_d;
+    tm_d.ns = n * 1000000;
+    return tm_d;
+}
+
+duration seconds -> longlong n {
+    duration tm_d;
+    tm_d.ns = n * 1000000000;
+    return tm_d;
+}
+
+duration minutes -> longlong n {
+    duration tm_d;
+    tm_d.ns = n * 60000000000;
+    return tm_d;
+}
+
+duration hours -> longlong n {
+    duration tm_d;
+    tm_d.ns = n * 3600000000000;
+    return tm_d;
+}
+
+duration days -> longlong n {
+    duration tm_d;
+    tm_d.ns = n * 86400000000000;
+    return tm_d;
+}
+
+duration weeks -> longlong n {
+    duration tm_d;
+    tm_d.ns = n * 604800000000000;
+    return tm_d;
+}
+
+duration months -> longlong n {
+    duration tm_d;
+    tm_d.ns = n * 2629746000000000;
+    return tm_d;
+}
+
+duration years -> longlong n {
+    duration tm_d;
+    tm_d.ns = n * 31556952000000000;
+    return tm_d;
+}
+
+type timepoint {
+    longlong seconds;
+    int nanos;
+
+    timepoint operator + -> duration d {
+        timepoint tp_r;
+        longlong tp_sec = d.ns / 1000000000;
+        longlong tp_rem = d.ns % 1000000000;
+        if tp_rem < 0 {
+            tp_sec = tp_sec - 1;
+            tp_rem = tp_rem + 1000000000;
+        }
+        longlong tp_all = (longlong)nanos + tp_rem;
+        tp_r.seconds = seconds + tp_sec + tp_all / 1000000000;
+        tp_r.nanos = (int)(tp_all % 1000000000);
+        return tp_r;
+    }
+
+    timepoint operator - -> duration d {
+        timepoint tp_r;
+        longlong tp_sec = d.ns / 1000000000;
+        longlong tp_rem = d.ns % 1000000000;
+        if tp_rem < 0 {
+            tp_sec = tp_sec - 1;
+            tp_rem = tp_rem + 1000000000;
+        }
+        longlong tp_all = (longlong)nanos - tp_rem;
+        longlong tp_borrow = 0;
+        if tp_all < 0 {
+            tp_borrow = -1;
+            tp_all = tp_all + 1000000000;
+        }
+        tp_r.seconds = seconds - tp_sec + tp_borrow;
+        tp_r.nanos = (int)tp_all;
+        return tp_r;
+    }
+
+    reload duration operator - -> timepoint other {
+        duration tp_d;
+        tp_d.ns = (seconds - other.seconds) * 1000000000 + (longlong)nanos - other.nanos;
+        return tp_d;
+    }
+
+    int operator == -> timepoint other {
+        if seconds == other.seconds && nanos == other.nanos { return 1; }
+        return 0;
+    }
+
+    int operator != -> timepoint other {
+        if seconds == other.seconds && nanos == other.nanos { return 0; }
+        return 1;
+    }
+
+    int operator < -> timepoint other {
+        if seconds < other.seconds { return 1; }
+        if seconds > other.seconds { return 0; }
+        if nanos < other.nanos { return 1; }
+        return 0;
+    }
+
+    int operator <= -> timepoint other {
+        if seconds < other.seconds { return 1; }
+        if seconds > other.seconds { return 0; }
+        if nanos <= other.nanos { return 1; }
+        return 0;
+    }
+
+    int operator > -> timepoint other {
+        if seconds > other.seconds { return 1; }
+        if seconds < other.seconds { return 0; }
+        if nanos > other.nanos { return 1; }
+        return 0;
+    }
+
+    int operator >= -> timepoint other {
+        if seconds > other.seconds { return 1; }
+        if seconds < other.seconds { return 0; }
+        if nanos >= other.nanos { return 1; }
+        return 0;
+    }
+
+    str format {
+        return _tm_format_utc(seconds);
+    }
+
+    str formatLocal {
+        return _tm_format_local(seconds);
+    }
+};
+
+timepoint makeTimepoint -> longlong sec, int nanos {
+    timepoint tm_t;
+    longlong tm_q = (longlong)nanos / 1000000000;
+    longlong tm_r = (longlong)nanos % 1000000000;
+    if tm_r < 0 {
+        tm_q = tm_q - 1;
+        tm_r = tm_r + 1000000000;
+    }
+    tm_t.seconds = sec + tm_q;
+    tm_t.nanos = (int)tm_r;
+    return tm_t;
+}
+
+type datetime {
+    int year;
+    int month;
+    int day;
+    int hour;
+    int minute;
+    int second;
+    int nanosecond;
+
+    bool valid {
+        if month < 1 || month > 12 { return false; }
+        int tm_dm = _tm_days_in_month(year, month);
+        if day < 1 || day > tm_dm { return false; }
+        if hour < 0 || hour > 23 { return false; }
+        if minute < 0 || minute > 59 { return false; }
+        if second < 0 || second > 59 { return false; }
+        if nanosecond < 0 || nanosecond > 999999999 { return false; }
+        return true;
+    }
+
+    int weekday {
+        longlong tm_days = _tm_days_from_civil(year, month, day);
+        longlong tm_w = (tm_days + 4) % 7;
+        if tm_w < 0 { tm_w = tm_w + 7; }
+        return (int)tm_w;
+    }
+
+    int dayOfYear {
+        longlong tm_d0 = _tm_days_from_civil(year, 1, 1);
+        longlong tm_d1 = _tm_days_from_civil(year, month, day);
+        return (int)(tm_d1 - tm_d0 + 1);
+    }
+
+    str format {
+        return _tm_format_fields(year, month, day, hour, minute, second);
+    }
+
+    str formatIso {
+        str tm_s = _tm_pad(year, 4) + "-" + _tm_pad(month, 2) + "-" + _tm_pad(day, 2) +
+                   "T" + _tm_pad(hour, 2) + ":" + _tm_pad(minute, 2) + ":" + _tm_pad(second, 2);
+        if nanosecond != 0 {
+            tm_s = tm_s + "." + _tm_pad(nanosecond, 9);
+        }
+        return tm_s;
+    }
+
+    datetime addDays -> longlong n {
+        longlong tm_days = _tm_days_from_civil(year, month, day) + n;
+        int tm_y = 0;
+        int tm_mo = 0;
+        int tm_d = 0;
+        _tm_civil_from_days(tm_days, @tm_y, @tm_mo, @tm_d);
+        datetime tm_r = makeDateTime(tm_y, tm_mo, tm_d, hour, minute, second, nanosecond);
+        return tm_r;
+    }
+
+    datetime addMonths -> longlong n {
+        longlong tm_total = (longlong)year * 12 + (longlong)(month - 1) + n;
+        longlong tm_ny = _tm_floordiv(tm_total, 12);
+        int tm_nm = (int)(tm_total - tm_ny * 12) + 1;
+        int tm_nyi = (int)tm_ny;
+        int tm_dm = _tm_days_in_month(tm_nyi, tm_nm);
+        int tm_nd = day;
+        if tm_nd > tm_dm { tm_nd = tm_dm; }
+        datetime tm_r = makeDateTime(tm_nyi, tm_nm, tm_nd, hour, minute, second, nanosecond);
+        return tm_r;
+    }
+
+    datetime addYears -> longlong n {
+        int tm_ny = year + (int)n;
+        int tm_dm = _tm_days_in_month(tm_ny, month);
+        int tm_nd = day;
+        if tm_nd > tm_dm { tm_nd = tm_dm; }
+        datetime tm_r = makeDateTime(tm_ny, month, tm_nd, hour, minute, second, nanosecond);
+        return tm_r;
+    }
+};
+
+datetime makeDateTime -> int year, int month, int day, int hour, int minute, int second, int nanosecond {
+    datetime tm_dt;
+    tm_dt.year = year;
+    tm_dt.month = month;
+    tm_dt.day = day;
+    tm_dt.hour = hour;
+    tm_dt.minute = minute;
+    tm_dt.second = second;
+    tm_dt.nanosecond = nanosecond;
+    return tm_dt;
+}
+
+bool isLeapYear -> int year {
+    if _tm_is_leap(year) != 0 { return true; }
+    return false;
+}
+
+int daysInMonth -> int year, int month {
+    return _tm_days_in_month(year, month);
+}
+
+local datetime _tm_datetime_from_epoch -> longlong sec, int nanos {
+    int tm_y = 0;
+    int tm_mo = 0;
+    int tm_d = 0;
+    int tm_h = 0;
+    int tm_mi = 0;
+    int tm_s = 0;
+    _tm_from_epoch_seconds(sec, @tm_y, @tm_mo, @tm_d, @tm_h, @tm_mi, @tm_s);
+    return makeDateTime(tm_y, tm_mo, tm_d, tm_h, tm_mi, tm_s, nanos);
+}
+
+local bool _tm_same_datetime -> datetime a, datetime b {
+    if a.year != b.year { return false; }
+    if a.month != b.month { return false; }
+    if a.day != b.day { return false; }
+    if a.hour != b.hour { return false; }
+    if a.minute != b.minute { return false; }
+    if a.second != b.second { return false; }
+    if a.nanosecond != b.nanosecond { return false; }
+    return true;
+}
+
+local void _tm_store_datetime -> @datetime dto, datetime v {
+    @int tm_ip = (@int)dto;
+    tm_ip[0] = v.year;
+    tm_ip[1] = v.month;
+    tm_ip[2] = v.day;
+    tm_ip[3] = v.hour;
+    tm_ip[4] = v.minute;
+    tm_ip[5] = v.second;
+    tm_ip[6] = v.nanosecond;
+}
+
+bool parseDateTime -> str text, @datetime dto {
+    if text == null {
+        return false;
+    }
+    int tm_i = 0;
+    int tm_sign = 1;
+    if (int)text[tm_i] == 45 {
+        tm_sign = -1;
+        tm_i = tm_i + 1;
+    }
+    longlong tm_yr = 0;
+    int tm_nd = 0;
+    while text[tm_i] >= (char)48 && text[tm_i] <= (char)57 {
+        tm_yr = tm_yr * 10 + ((int)text[tm_i] - 48);
+        tm_nd = tm_nd + 1;
+        if tm_nd > 10 { return false; }
+        tm_i = tm_i + 1;
+    }
+    if tm_nd == 0 { return false; }
+    if (int)text[tm_i] != 45 { return false; }
+    tm_i = tm_i + 1;
+    int tm_mo = 0;
+    tm_nd = 0;
+    while text[tm_i] >= (char)48 && text[tm_i] <= (char)57 {
+        tm_mo = tm_mo * 10 + ((int)text[tm_i] - 48);
+        tm_nd = tm_nd + 1;
+        if tm_nd > 2 { return false; }
+        tm_i = tm_i + 1;
+    }
+    if tm_nd == 0 || (int)text[tm_i] != 45 { return false; }
+    tm_i = tm_i + 1;
+    int tm_dy = 0;
+    tm_nd = 0;
+    while text[tm_i] >= (char)48 && text[tm_i] <= (char)57 {
+        tm_dy = tm_dy * 10 + ((int)text[tm_i] - 48);
+        tm_nd = tm_nd + 1;
+        if tm_nd > 2 { return false; }
+        tm_i = tm_i + 1;
+    }
+    if tm_nd == 0 { return false; }
+    int tm_sep = (int)text[tm_i];
+    if tm_sep != 32 && tm_sep != 84 { return false; }
+    tm_i = tm_i + 1;
+    int tm_fields[3];
+    int tm_fi = 0;
+    while tm_fi < 3 {
+        int tm_val = 0;
+        int tm_dg = 0;
+        while text[tm_i] >= (char)48 && text[tm_i] <= (char)57 {
+            if tm_dg >= 2 { return false; }
+            tm_val = tm_val * 10 + ((int)text[tm_i] - 48);
+            tm_dg = tm_dg + 1;
+            tm_i = tm_i + 1;
+        }
+        if tm_dg == 0 { return false; }
+        tm_fields[tm_fi] = tm_val;
+        tm_fi = tm_fi + 1;
+        if tm_fi < 3 {
+            if (int)text[tm_i] != 58 { return false; }
+            tm_i = tm_i + 1;
+        }
+    }
+    int tm_nano = 0;
+    int tm_fd = 0;
+    if (int)text[tm_i] == 46 {
+        tm_i = tm_i + 1;
+        while text[tm_i] >= (char)48 && text[tm_i] <= (char)57 {
+            if tm_fd >= 9 { return false; }
+            tm_nano = tm_nano * 10 + ((int)text[tm_i] - 48);
+            tm_fd = tm_fd + 1;
+            tm_i = tm_i + 1;
+        }
+        if tm_fd == 0 { return false; }
+        while tm_fd < 9 {
+            tm_nano = tm_nano * 10;
+            tm_fd = tm_fd + 1;
+        }
+    }
+    if text[tm_i] != (char)0 { return false; }
+    longlong tm_year_signed = tm_yr * tm_sign;
+    if tm_year_signed < -2147483647 || tm_year_signed > 2147483647 { return false; }
+    datetime tm_check = makeDateTime((int)tm_year_signed, tm_mo, tm_dy, tm_fields[0], tm_fields[1], tm_fields[2], tm_nano);
+    if !tm_check.valid() { return false; }
+    _tm_store_datetime(dto, tm_check);
+    return true;
+}
+
+type localresult {
+    bool ok;
+    bool ambiguous;
+    timepoint first;
+    timepoint second;
+};
+
+type timezone {
+    bool valid;
+    str name;
+    bool _fixed;
+    int _fixedOffset;
+    int _stdOffset;
+    int _dstOffset;
+    bool _hasDst;
+    @void _info;
+
+    int offsetAt -> timepoint at {
+        if _fixed {
+            return _fixedOffset;
+        }
+        if !valid {
+            return 0;
+        }
+        datetime tm_lo = localAt(at);
+        longlong tm_ls = _tm_epoch_seconds(tm_lo.year, tm_lo.month, tm_lo.day, tm_lo.hour, tm_lo.minute, tm_lo.second);
+        return (int)(tm_ls - at.seconds);
+    }
+
+    datetime localAt -> timepoint at {
+        if _fixed {
+            longlong tm_sec = at.seconds + (longlong)_fixedOffset;
+            return _tm_datetime_from_epoch(tm_sec, at.nanos);
+        }
+        if !valid {
+            return makeDateTime(1970, 1, 1, 0, 0, 0, 0);
+        }
+        char tm_utc[16];
+        char tm_loc[16];
+        @char tm_up = (@char)tm_utc;
+        @char tm_lp = (@char)tm_loc;
+        _tm_fill_systemtime(tm_up, at.seconds, at.nanos);
+        @void tm_vp = (@void)tm_utc;
+        @void tm_vl = (@void)tm_loc;
+        if SystemTimeToTzSpecificLocalTimeEx(_info, tm_vp, tm_vl) == 0 {
+            return makeDateTime(1970, 1, 1, 0, 0, 0, 0);
+        }
+        int tm_y = _tm_get16(tm_lp, 0);
+        int tm_mo = _tm_get16(tm_lp, 2);
+        int tm_d = _tm_get16(tm_lp, 6);
+        int tm_h = _tm_get16(tm_lp, 8);
+        int tm_mi = _tm_get16(tm_lp, 10);
+        int tm_s = _tm_get16(tm_lp, 12);
+        return makeDateTime(tm_y, tm_mo, tm_d, tm_h, tm_mi, tm_s, at.nanos);
+    }
+
+    localresult resolveLocal -> datetime localdt {
+        localresult tm_lr;
+        tm_lr.ok = false;
+        tm_lr.ambiguous = false;
+        timepoint tm_zero = makeTimepoint(0, 0);
+        tm_lr.first = tm_zero;
+        tm_lr.second = tm_zero;
+        if !valid {
+            return tm_lr;
+        }
+        longlong tm_le = _tm_epoch_seconds(localdt.year, localdt.month, localdt.day, localdt.hour, localdt.minute, localdt.second);
+        if _fixed {
+            tm_lr.first = makeTimepoint(tm_le - (longlong)_fixedOffset, localdt.nanosecond);
+            tm_lr.second = tm_lr.first;
+            tm_lr.ok = true;
+            return tm_lr;
+        }
+        timepoint tm_c0 = makeTimepoint(tm_le - (longlong)_stdOffset, localdt.nanosecond);
+        datetime tm_b0 = localAt(tm_c0);
+        bool tm_ok0 = _tm_same_datetime(tm_b0, localdt);
+        bool tm_got = false;
+        if tm_ok0 {
+            tm_lr.first = tm_c0;
+            tm_lr.second = tm_c0;
+            tm_got = true;
+        }
+        if _hasDst && _dstOffset != _stdOffset {
+            timepoint tm_c1 = makeTimepoint(tm_le - (longlong)_dstOffset, localdt.nanosecond);
+            datetime tm_b1 = localAt(tm_c1);
+            if _tm_same_datetime(tm_b1, localdt) {
+                if !tm_got {
+                    tm_lr.first = tm_c1;
+                    tm_lr.second = tm_c1;
+                    tm_got = true;
+                } else {
+                    tm_lr.ambiguous = true;
+                    if tm_c1.seconds < tm_lr.first.seconds {
+                        tm_lr.second = tm_lr.first;
+                        tm_lr.first = tm_c1;
+                    } else {
+                        tm_lr.second = tm_c1;
+                    }
+                }
+            }
+        }
+        tm_lr.ok = tm_got;
+        return tm_lr;
+    }
+};
+
+local void _tm_store_timezone -> @timezone tzo, timezone v {
+    @char tm_dp = (@char)tzo;
+    @char tm_sp = (@char)@v;
+    timezone tm_proto;
+    int tm_size = size tm_proto;
+    int tm_i = 0;
+    while tm_i < tm_size {
+        tm_dp[tm_i] = tm_sp[tm_i];
+        tm_i = tm_i + 1;
+    }
+}
+
+local timezone _tm_zone_from_buffer -> @char p, str nm {
+    timezone tm_tz;
+    tm_tz.valid = true;
+    tm_tz.name = nm;
+    tm_tz._fixed = false;
+    tm_tz._fixedOffset = 0;
+    int tm_bias = _tm_get32(p, 0);
+    int tm_sb = _tm_get32(p, 84);
+    int tm_db = _tm_get32(p, 168);
+    tm_tz._stdOffset = -tm_bias * 60;
+    tm_tz._dstOffset = -(tm_bias + tm_db) * 60;
+    int tm_stdmonth = _tm_get16(p, 68);
+    int tm_dstmonth = _tm_get16(p, 152);
+    tm_tz._hasDst = false;
+    if tm_stdmonth != 0 && tm_dstmonth != 0 && (int)p[428] == 0 {
+        tm_tz._hasDst = true;
+    }
+    @void tm_cell;
+    malloc(@tm_cell, 432);
+    if tm_cell == null {
+        tm_tz.valid = false;
+        tm_tz._info = null;
+        return tm_tz;
+    }
+    @char tm_dst = (@char)tm_cell;
+    int tm_i = 0;
+    while tm_i < 432 {
+        tm_dst[tm_i] = p[tm_i];
+        tm_i = tm_i + 1;
+    }
+    tm_tz._info = tm_cell;
+    return tm_tz;
+}
+
+timezone timezoneFixed -> int offsetSeconds {
+    timezone tm_tz;
+    tm_tz.valid = true;
+    tm_tz.name = "";
+    tm_tz._fixed = true;
+    tm_tz._fixedOffset = offsetSeconds;
+    tm_tz._stdOffset = offsetSeconds;
+    tm_tz._dstOffset = offsetSeconds;
+    tm_tz._hasDst = false;
+    tm_tz._info = null;
+    return tm_tz;
+}
+
+timezone timezoneUtc {
+    timezone tm_tz = timezoneFixed(0);
+    tm_tz.name = "UTC";
+    return tm_tz;
+}
+
+timezone timezoneLocal {
+    char tm_buf[432];
+    @char tm_p = (@char)tm_buf;
+    int tm_i = 0;
+    while tm_i < 432 {
+        tm_p[tm_i] = (char)0;
+        tm_i = tm_i + 1;
+    }
+    @void tm_vp = (@void)tm_buf;
+    utype int tm_ret = GetDynamicTimeZoneInformation(tm_vp);
+    if tm_ret == (utype int)4294967295 {
+        timezone tm_bad = timezoneFixed(0);
+        tm_bad.valid = false;
+        return tm_bad;
+    }
+    str tm_name = _tm_utf16_name(tm_p, 172);
+    return _tm_zone_from_buffer(tm_p, tm_name);
+}
+
+vector(str) timezoneList {
+    vector(str) tm_names;
+    utype int tm_idx = 0;
+    while true {
+        char tm_buf[432];
+        @char tm_p = (@char)tm_buf;
+        int tm_i = 0;
+        while tm_i < 432 {
+            tm_p[tm_i] = (char)0;
+            tm_i = tm_i + 1;
+        }
+        @void tm_vp = (@void)tm_buf;
+        utype int tm_ret = EnumDynamicTimeZoneInformation(tm_idx, tm_vp);
+        if tm_ret != 0 {
+            return tm_names;
+        }
+        str tm_nm = _tm_utf16_name(tm_p, 172);
+        tm_names.add(tm_nm);
+        tm_idx = tm_idx + 1;
+    }
+    return tm_names;
+}
+
+bool timezoneFind -> str name, @timezone tzo {
+    if name == null {
+        return false;
+    }
+    utype int tm_idx = 0;
+    while true {
+        char tm_buf[432];
+        @char tm_p = (@char)tm_buf;
+        int tm_i = 0;
+        while tm_i < 432 {
+            tm_p[tm_i] = (char)0;
+            tm_i = tm_i + 1;
+        }
+        @void tm_vp = (@void)tm_buf;
+        utype int tm_ret = EnumDynamicTimeZoneInformation(tm_idx, tm_vp);
+        if tm_ret != 0 {
+            return false;
+        }
+        str tm_nm = _tm_utf16_name(tm_p, 172);
+        if _tm_streq(tm_nm, name) {
+            timezone tm_tz = _tm_zone_from_buffer(tm_p, tm_nm);
+            _tm_store_timezone(tzo, tm_tz);
+            return true;
+        }
+        tm_idx = tm_idx + 1;
+    }
+    return false;
+}
+
+timepoint systemClockNow {
+    longlong tm_ft = 0;
+    GetSystemTimePreciseAsFileTime(@tm_ft);
+    longlong tm_d = tm_ft - 116444736000000000;
+    longlong tm_sec = _tm_floordiv(tm_d, 10000000);
+    longlong tm_rem = tm_d - tm_sec * 10000000;
+    return makeTimepoint(tm_sec, (int)(tm_rem * 100));
+}
+
+duration steadyClockNow {
+    longlong tm_freq = 0;
+    longlong tm_cnt = 0;
+    QueryPerformanceFrequency(@tm_freq);
+    QueryPerformanceCounter(@tm_cnt);
+    duration tm_d;
+    if tm_freq <= 0 {
+        tm_d.ns = 0;
+        return tm_d;
+    }
+    longlong tm_sec = tm_cnt / tm_freq;
+    longlong tm_rem = tm_cnt % tm_freq;
+    utype longlong tm_ru = (utype longlong)tm_rem * (utype longlong)1000000000;
+    tm_ru = tm_ru / (utype longlong)tm_freq;
+    tm_d.ns = tm_sec * 1000000000 + (longlong)tm_ru;
+    return tm_d;
+}
+
+duration highResolutionClockNow {
+    return steadyClockNow();
+}
+
+void sleepFor -> duration d {
+    if d.ns <= 0 {
+        end;
+    }
+    longlong tm_ms = d.ns / 1000000;
+    if d.ns % 1000000 != 0 {
+        tm_ms = tm_ms + 1;
+    }
+    while tm_ms > 0 {
+        longlong tm_chunk = tm_ms;
+        if tm_chunk > 2147483647 {
+            tm_chunk = 2147483647;
+        }
+        Sleep((utype int)tm_chunk);
+        tm_ms = tm_ms - tm_chunk;
+    }
+}
+
+void sleepUntil -> timepoint t {
+    while true {
+        timepoint tm_now = systemClockNow();
+        if tm_now.seconds > t.seconds {
+            end;
+        }
+        if tm_now.seconds == t.seconds && tm_now.nanos >= t.nanos {
+            end;
+        }
+        duration tm_wait = t - tm_now;
+        if tm_wait.ns <= 0 {
+            end;
+        }
+        if tm_wait.ns < 1000000 {
+            Sleep(0);
+        } else {
+            sleepFor(tm_wait);
+        }
+    }
+}

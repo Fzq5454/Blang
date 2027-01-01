@@ -1,0 +1,273 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/hashmap: hash-based key-value associative container.
+ ~
+ ~  hashmap(K, V) stores unique keys in a chained hash table. Buckets hold
+ ~  indices into parallel key/value/node vectors, so growing the node pool
+ ~  never moves existing nodes. The key type K needs B's `==` operator and a
+ ~  matching hash(K) overload from includes/bl/hash.
+ ~
+ ~  The table starts with 8 buckets, grows by powers of two when the load
+ ~  reaches three quarters, and marks removed nodes unused. has/find look up a
+ ~  key, put inserts or replaces a value, add inserts only when absent, and
+ ~  remove unlinks the entry. begin/stop expose hashmap_iter(K, V) cursors in
+ ~  bucket-chain order; that order is unspecified. Any structural change
+ ~  invalidates existing iterators.
+ ~!
+
+#once
+
+#head "vector"
+#head "hash"
+
+introduce TYPENAME K, TYPENAME V {
+    type hashmap_iter {
+        @K kdata;
+        @V vdata;
+        @int udata;
+        int index;
+        int total;
+
+        bool valid {
+            return index >= 0 && index < total;
+        }
+
+        K key {
+            if index >= 0 && index < total {
+                @K it_kd = kdata;
+                @K it_kp = it_kd + index;
+                return $it_kp;
+            }
+            K it_none;
+            return it_none;
+        }
+
+        V value {
+            if index >= 0 && index < total {
+                @V it_vd = vdata;
+                @V it_vp = it_vd + index;
+                return $it_vp;
+            }
+            V it_none_v;
+            return it_none_v;
+        }
+
+        void skip_unused {
+            while index < total {
+                @int it_up = udata;
+                @int it_u = it_up + index;
+                if $it_u != 0 {
+                    skip;
+                }
+                index = index + 1;
+            }
+        }
+
+        void next {
+            if index < total {
+                index = index + 1;
+            }
+            skip_unused();
+        }
+    };
+}
+
+introduce TYPENAME K, TYPENAME V {
+    type hashmap {
+        vector(int) heads;
+        vector(K) keys;
+        vector(V) vals;
+        vector(int) nexts;
+        vector(int) used;
+        int items;
+
+        int length {
+            return items;
+        }
+
+        bool empty {
+            return items == 0;
+        }
+
+        int bucketCount {
+            return heads.len;
+        }
+
+        void clear {
+            heads.clear();
+            keys.clear();
+            vals.clear();
+            nexts.clear();
+            used.clear();
+            items = 0;
+        }
+
+        void _ensureBuckets {
+            if heads.len == 0 {
+                int eb_i = 0;
+                while eb_i < 8 {
+                    heads.add(-1);
+                    eb_i = eb_i + 1;
+                }
+            }
+        }
+
+        int _bucketOf -> K key {
+            utype longlong hb_h = hash(key);
+            utype longlong hb_m = (utype longlong)(heads.len - 1);
+            return (int)(hb_h & hb_m);
+        }
+
+        void _rehash -> int newCount {
+            heads.clear();
+            int rh_i = 0;
+            while rh_i < newCount {
+                heads.add(-1);
+                rh_i = rh_i + 1;
+            }
+            rh_i = 0;
+            while rh_i < keys.len {
+                if used.get(rh_i) != 0 {
+                    utype longlong rh_h = hash(keys.get(rh_i));
+                    utype longlong rh_m = (utype longlong)(newCount - 1);
+                    int rh_b = (int)(rh_h & rh_m);
+                    nexts.put(rh_i, heads.get(rh_b));
+                    heads.put(rh_b, rh_i);
+                } else {
+                    nexts.put(rh_i, -1);
+                }
+                rh_i = rh_i + 1;
+            }
+        }
+
+        int _findSlot -> K key {
+            if heads.len == 0 {
+                return -1;
+            }
+            int fs_b = _bucketOf(key);
+            int fs_i = heads.get(fs_b);
+            while fs_i != -1 {
+                if used.get(fs_i) != 0 && keys.get(fs_i) == key {
+                    return fs_i;
+                }
+                fs_i = nexts.get(fs_i);
+            }
+            return -1;
+        }
+
+        bool has -> K key {
+            if _findSlot(key) >= 0 {
+                return true;
+            }
+            return false;
+        }
+
+        bool find -> K key, @V out {
+            int fd_i = _findSlot(key);
+            if fd_i >= 0 {
+                $out = vals.get(fd_i);
+                return true;
+            }
+            return false;
+        }
+
+        bool add -> K key, V value {
+            _ensureBuckets();
+            if _findSlot(key) >= 0 {
+                return false;
+            }
+            if (items + 1) * 4 > heads.len * 3 {
+                _rehash(heads.len * 2);
+            }
+            int ad_b = _bucketOf(key);
+            int ad_i = keys.len;
+            keys.add(key);
+            vals.add(value);
+            nexts.add(heads.get(ad_b));
+            used.add(1);
+            heads.put(ad_b, ad_i);
+            items = items + 1;
+            return true;
+        }
+
+        void put -> K key, V value {
+            _ensureBuckets();
+            int pt_i = _findSlot(key);
+            if pt_i >= 0 {
+                vals.put(pt_i, value);
+                end;
+            }
+            if (items + 1) * 4 > heads.len * 3 {
+                _rehash(heads.len * 2);
+            }
+            int pt_b = _bucketOf(key);
+            int pt_n = keys.len;
+            keys.add(key);
+            vals.add(value);
+            nexts.add(heads.get(pt_b));
+            used.add(1);
+            heads.put(pt_b, pt_n);
+            items = items + 1;
+        }
+
+        bool remove -> K key {
+            if heads.len == 0 {
+                return false;
+            }
+            int rm_b = _bucketOf(key);
+            int rm_i = heads.get(rm_b);
+            int rm_prev = -1;
+            while rm_i != -1 {
+                if used.get(rm_i) != 0 && keys.get(rm_i) == key {
+                    if rm_prev == -1 {
+                        heads.put(rm_b, nexts.get(rm_i));
+                    } else {
+                        nexts.put(rm_prev, nexts.get(rm_i));
+                    }
+                    used.put(rm_i, 0);
+                    items = items - 1;
+                    return true;
+                }
+                rm_prev = rm_i;
+                rm_i = nexts.get(rm_i);
+            }
+            return false;
+        }
+
+        void reserve -> int n {
+            if n <= items {
+                end;
+            }
+            int rv_t = heads.len;
+            if rv_t < 8 {
+                rv_t = 8;
+            }
+            while rv_t * 3 / 4 < n {
+                rv_t = rv_t * 2;
+            }
+            if rv_t > heads.len {
+                _rehash(rv_t);
+            }
+        }
+
+        hashmap_iter(K, V) iterAt -> int at {
+            hashmap_iter(K, V) it;
+            it.kdata = keys.data;
+            it.vdata = vals.data;
+            it.udata = used.data;
+            it.index = at;
+            it.total = keys.len;
+            return it;
+        }
+
+        hashmap_iter(K, V) start {
+            hashmap_iter(K, V) it = iterAt(0);
+            it.skip_unused();
+            return it;
+        }
+
+        hashmap_iter(K, V) stop {
+            return iterAt(keys.len);
+        }
+    };
+}

@@ -1,0 +1,127 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/window: lightweight Win32 window and message-box bindings.
+ ~
+ ~  The runtime stubs in libbwin.dll create, show, hide, move, resize,
+ ~  minimise/maximise and close a window, set its title or font, pump its
+ ~  message loop and query or request a repaint. getScreenW/getScreenH report
+ ~  the primary screen size. Message boxes can register buttons with callbacks
+ ~  and be shown in UTF-8 or an explicitly chosen Encoding.
+ ~
+ ~  A window is an opaque @void handle owned by the library; window and button
+ ~  state stays in libbwin.dll. The header is a wrapper over the native window
+ ~  procedures, not part of the C++ standard library.
+ ~!
+
+#once
+
+#bto -dbwin
+
+ stub bool _createWin -> @void win, int w, int h;
+
+ stub void _showWin -> @void win;
+
+ stub void _hideWin -> @void win;
+
+ stub void _closeWin -> @void win;
+
+ stub void _minWin -> @void win;
+
+ stub void _maxWin -> @void win;
+
+ stub void _setWinTitle -> @void win, str title;
+
+ stub void _setWinTitleA -> @void win, str title, Encoding encoding;
+
+ stub void _setWinSize -> @void win, int w, int h;
+
+ stub void _setWinPos -> @void win, int x, int y;
+
+ stub int _getWinW -> @void win;
+
+ stub int _getWinH -> @void win;
+
+ stub bool _isWinOpen -> @void win;
+
+ stub void _nextMsgWin -> @void win;
+
+ stub void _drawAgainWin -> @void win;
+
+ stub bool _isWinNeedDraw -> @void win;
+
+ stub int _getScreenW;
+
+ stub int _getScreenH;
+
+!!! The button list is not passed on: which buttons a box gets is decided by the
+!!! registry _regMsgBoxBtu fills, and the library never read these arguments. It
+!!! still declares `btu...` so a call site may list its handles, but passing them
+!!! through would only make the call arity depend on how many were written.
+!!!
+!!! The title, the text and the button labels are read as UTF-8, the encoding a .b
+!!! source is written in, and drawn through the wide interface; showMsgBoxA takes
+!!! the code page instead.
+ stub bool _showMsgBox -> @void win, str title, str content, @void btu...;
+
+!!! The same box with the code page the encoding value names, for text that is not
+!!! written in UTF-8.
+ stub bool _showMsgBoxA -> @void win, str title, str content, Encoding encoding, @void btu...;
+
+ stub void _regMsgBoxBtu -> @void btu, str text, func fn;
+
+ stub void _setFontWin -> @void win, str font, int fontSize = 9, int quality = 1;
+
+!!! The font of one button, or of every button when the variable holds null. `btu`
+!!! is the variable regMsgBoxBtu filled in, passed as `@btu`; a button window
+!!! handle in it works too and takes the font at once. fontSize is a point size;
+!!! quality: 1 keeps the system default, 2 antialiases, 3 uses ClearType, 4 or
+!!! more ClearType natural. A button that no call sets a font for uses the box's
+!!! own font, and the system's message font when setFontWin was never called.
+ stub void _setFontBtu -> @void btu, str font, int fontSize = 9, int quality = 1;
+
+bool createWin -> @void win, int w, int h { return (bool)_createWin(win, w, h); }
+void showWin -> @void win { _showWin(win); }
+void hideWin -> @void win { _hideWin(win); }
+void closeWin -> @void win { _closeWin(win); }
+void minWin -> @void win { _minWin(win); }
+void maxWin -> @void win { _maxWin(win); }
+void setWinTitle -> @void win, str title { _setWinTitle(win, title); }
+void setWinTitleA -> @void win, str title, Encoding encoding { _setWinTitleA(win, title, encoding); }
+void setWinSize -> @void win, int w, int h { _setWinSize(win, w, h); }
+void setWinPos -> @void win, int x, int y { _setWinPos(win, x, y); }
+int getWinW -> @void win { return _getWinW(win); }
+int getWinH -> @void win { return _getWinH(win); }
+bool isWinOpen -> @void win { return (bool)_isWinOpen(win); }
+void nextMsgWin -> @void win { _nextMsgWin(win); }
+void drawAgainWin -> @void win { _drawAgainWin(win); }
+bool isWinNeedDraw -> @void win { return (bool)_isWinNeedDraw(win); }
+int getScreenW { return _getScreenW(); }
+int getScreenH { return _getScreenH(); }
+bool showMsgBox -> @void win, str title, str content, @void btu... { return (bool)_showMsgBox(win, title, content); }
+bool showMsgBoxA -> @void win, str title, str content, Encoding encoding, @void btu... { return (bool)_showMsgBoxA(win, title, content, encoding); }
+void regMsgBoxBtu -> @void btu, str text, func fn { _regMsgBoxBtu(btu, text, fn); }
+void setFontWin -> @void win, str font, int fontSize, int quality { _setFontWin(win, font, fontSize, quality); }
+void setFontBtu -> @void btu, str font, int fontSize, int quality { _setFontBtu(btu, font, fontSize, quality); }
+attribute createWin: USED
+attribute showWin: USED
+attribute hideWin: USED
+attribute closeWin: USED
+attribute minWin: USED
+attribute maxWin: USED
+attribute setWinTitle: USED
+attribute setWinTitleA: USED
+attribute setWinSize: USED
+attribute setWinPos: USED
+attribute getWinW: USED
+attribute getWinH: USED
+attribute isWinOpen: USED
+attribute nextMsgWin: USED
+attribute drawAgainWin: USED
+attribute isWinNeedDraw: USED
+attribute getScreenW: USED
+attribute getScreenH: USED
+attribute showMsgBox: USED
+attribute showMsgBoxA: USED
+attribute regMsgBoxBtu: USED
+attribute setFontWin: USED
+attribute setFontBtu: USED

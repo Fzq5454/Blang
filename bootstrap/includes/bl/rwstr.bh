@@ -1,0 +1,150 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/rwstr: raw string and text escaping helpers.
+ ~
+ ~  B raw string literals r"..." keep their backslashes byte for byte, so
+ ~  path p = r"C:\Users\name\file.txt" needs no doubled separators.
+ ~  getRawText escapes actual runtime text for generating a normal B literal so
+ ~  its backslashes are doubled, quotes are escaped and control characters are
+ ~  written as \n, \r, \t and the other B escapes; pass the resulting body when
+ ~  generating B source text. escapeText is the same operation. unescapeText
+ ~  decodes B/C backslash escapes back to bytes, and quoteText wraps the escaped
+ ~  body in double quotes. For a path value written directly in source use
+ ~  forward slashes or doubled backslashes.
+ ~!
+
+#once
+
+#head "strbuf"
+
+local int _rw_hex -> char c {
+    if c >= '0' && c <= '9' {
+        return (int)c - 48;
+    }
+    if c >= 'a' && c <= 'f' {
+        return (int)c - 87;
+    }
+    if c >= 'A' && c <= 'F' {
+        return (int)c - 55;
+    }
+    return -1;
+}
+
+str escapeText -> str text {
+    strbuf sb;
+    if text == null {
+        return "";
+    }
+    int i = 0;
+    while text[i] != (char)0 {
+        char c = text[i];
+        if c == '\\' {
+            sb.add("\\\\");
+        } elif c == '"' {
+            sb.add("\\\"");
+        } elif c == '\n' {
+            sb.add("\\n");
+        } elif c == '\r' {
+            sb.add("\\r");
+        } elif c == '\t' {
+            sb.add("\\t");
+        } elif c == '\a' {
+            sb.add("\\a");
+        } elif c == '\b' {
+            sb.add("\\b");
+        } elif c == '\f' {
+            sb.add("\\f");
+        } elif c == '\v' {
+            sb.add("\\v");
+        } elif c == '\'' {
+            sb.add("\\'");
+        } else {
+            sb.addChar(c);
+        }
+        i = i + 1;
+    }
+    str out = sb.copyStr();
+    sb.release();
+    return out;
+}
+
+str getRawText -> str text {
+    return escapeText(text);
+}
+
+str unescapeText -> str text {
+    strbuf sb;
+    if text == null {
+        return "";
+    }
+    int i = 0;
+    while text[i] != (char)0 {
+        char c = text[i];
+        if c == '\\' && text[i + 1] != (char)0 {
+            i = i + 1;
+            char ev = text[i];
+            if ev == 'x' {
+                int hv = 0;
+                int got = 0;
+                i = i + 1;
+                while _rw_hex(text[i]) >= 0 {
+                    hv = hv * 16 + _rw_hex(text[i]);
+                    got = 1;
+                    i = i + 1;
+                }
+                if got != 0 {
+                    sb.addChar((char)(hv & 255));
+                    continue;
+                }
+                sb.addChar('x');
+                continue;
+            }
+            if ev >= '0' && ev <= '7' {
+                int ov = 0;
+                int on = 0;
+                while on < 3 && text[i] >= '0' && text[i] <= '7' {
+                    ov = ov * 8 + ((int)text[i] - 48);
+                    i = i + 1;
+                    on = on + 1;
+                }
+                sb.addChar((char)(ov & 255));
+                continue;
+            }
+            if ev == 'n' {
+                sb.addChar((char)10);
+            } elif ev == 'r' {
+                sb.addChar((char)13);
+            } elif ev == 't' {
+                sb.addChar((char)9);
+            } elif ev == '0' {
+                sb.addChar((char)0);
+            } elif ev == 'a' {
+                sb.addChar((char)7);
+            } elif ev == 'b' {
+                sb.addChar((char)8);
+            } elif ev == 'f' {
+                sb.addChar((char)12);
+            } elif ev == 'v' {
+                sb.addChar((char)11);
+            } else {
+                sb.addChar(ev);
+            }
+        } else {
+            sb.addChar(c);
+        }
+        i = i + 1;
+    }
+    str out = sb.copyStr();
+    sb.release();
+    return out;
+}
+
+str quoteText -> str text {
+    strbuf sb;
+    sb.addChar('"');
+    sb.add(escapeText(text));
+    sb.addChar('"');
+    str out = sb.copyStr();
+    sb.release();
+    return out;
+}

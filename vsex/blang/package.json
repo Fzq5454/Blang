@@ -1,0 +1,135 @@
+{
+  "name": "blang-language-support",
+  "displayName": "BLANG Language Support",
+  "description": "Basic language support for BLANG",
+  "version": "2.0.4",
+  "main": "./extension.js",
+  "icon": "./icon/blang.png",
+  "publisher": "FZQ",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:blang"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "blang",
+        "aliases": [
+          "BLANG",
+          "blang"
+        ],
+        "extensions": [
+          ".b",
+          ".bh"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icon/blang.png",
+          "dark": "./icon/blang.png"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "blang",
+        "scopeName": "source.blang",
+        "path": "./syntaxes/blang.tmLanguage.json"
+      }
+    ],
+    "semanticTokenModifiers": [
+      {
+        "id": "local",
+        "description": "A variable declared in the current function or block."
+      },
+      {
+        "id": "global",
+        "description": "A variable declared at file or package scope."
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "blang",
+        "scopes": {
+          "namespace": ["entity.name.namespace.cpp"],
+          "type": ["entity.name.type.cpp"],
+          "enum": ["entity.name.type.enum.cpp"],
+          "enumMember": ["variable.other.enummember.cpp"],
+          "typeParameter": ["entity.name.type.cpp"],
+          "function": ["entity.name.function.cpp"],
+          "method": ["entity.name.function.member.cpp"],
+          "parameter": ["variable.parameter.cpp"],
+          "variable": ["variable.other.readwrite.cpp", "entity.name.variable.cpp"],
+          "variable.local": ["variable.other.local.cpp"],
+          "variable.global": ["variable.other.global.cpp"],
+          "property": ["variable.other.property.cpp"],
+          "keyword": ["keyword.other.cpp"],
+          "macro": ["entity.name.function.preprocessor.cpp", "support.function.preprocessor.cpp"]
+        }
+      }
+    ],
+    "configuration": {
+      "title": "BLANG",
+      "properties": {
+        "blang.colorization.enhanced": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Enable semantic highlighting from the self-hosted BLANG compiler front end. C++-mapped scopes reuse C/C++ theme colors. Requires a reload or a new edit to recolor existing documents."
+        },
+        "blang.colorization.home": {
+          "type": "string",
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "Directory that contains `includes/bl` and `bin` (normally the BLANG repository root). Leave empty to detect it from the workspace or the extension location."
+        },
+        "blang.colorization.analyzerPath": {
+          "type": "string",
+          "default": "",
+          "scope": "window",
+          "markdownDescription": "Path to `blang-highlight.exe`. Leave empty to use the analyzer packaged beside the extension."
+        },
+        "blang.colorization.includePaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "window",
+          "markdownDescription": "Extra `#head` search directories passed to the self-hosted frontend as `-P` paths. Relative entries are resolved from the BLANG repository root. The directory of the including source file is always searched first."
+        },
+        "blang.colorization.timeoutMs": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "scope": "window",
+          "markdownDescription": "Optional analysis timeout in milliseconds. 0 (default) means no timeout and never discards analysis because it is slow."
+        },
+        "blang.colorization.inactiveOpacity": {
+          "type": "number",
+          "default": 0.55,
+          "minimum": 0,
+          "maximum": 1,
+          "scope": "window",
+          "markdownDescription": "Opacity for lines in an inactive #if branch, matching cpptools' C_Cpp.inactiveRegionOpacity default."
+        },
+        "blang.colorization.updateDelayMs": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 10000,
+          "scope": "window",
+          "markdownDescription": "Debounce in milliseconds before starting semantic analysis after an editor change."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[blang]": {
+        "editor.semanticHighlighting.enabled": true
+      }
+    }
+  }
+}

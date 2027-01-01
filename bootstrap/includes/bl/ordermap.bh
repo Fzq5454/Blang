@@ -1,0 +1,182 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/ordermap: ordered key-value associative container.
+ ~
+ ~  ordermap(K, V) stores unique keys in ascending order. Keys and values live
+ ~  in two parallel vectors; insertion and removal shift the tail so lookup is
+ ~  a binary search O(log n) and insertion/removal is O(n). The key type K must
+ ~  provide the B `<` and `==` operators.
+ ~
+ ~  has/find look up a key, put inserts or replaces a value, and remove deletes
+ ~  the entry. begin/end and lowerBound/upperBound return ordermap_iter(K, V)
+ ~  cursors; iterating yields keys in ascending order. start() is the first
+ ~  entry and stop() is the past-the-end sentinel. Mutating calls invalidate
+ ~  existing iterators.
+ ~!
+
+#once
+
+#head "vector"
+
+introduce TYPENAME K, TYPENAME V {
+    type ordermap_iter {
+        @K kdata;
+        @V vdata;
+        int index;
+        int total;
+
+        bool valid {
+            return index >= 0 && index < total;
+        }
+
+        K key {
+            if index >= 0 && index < total {
+                @K it_kd = kdata;
+                @K it_kp = it_kd + index;
+                return $it_kp;
+            }
+            K it_none;
+            return it_none;
+        }
+
+        V value {
+            if index >= 0 && index < total {
+                @V it_vd = vdata;
+                @V it_vp = it_vd + index;
+                return $it_vp;
+            }
+            V it_none_v;
+            return it_none_v;
+        }
+
+        void next {
+            if index < total {
+                index = index + 1;
+            }
+        }
+
+        void prev {
+            if index > 0 {
+                index = index - 1;
+            }
+        }
+    };
+}
+
+introduce TYPENAME K, TYPENAME V {
+    type ordermap {
+        vector(K) keys;
+        vector(V) vals;
+
+        int length {
+            return keys.len;
+        }
+
+        bool empty {
+            return keys.len == 0;
+        }
+
+        void clear {
+            keys.clear();
+            vals.clear();
+        }
+
+        int lowerIndex -> K key {
+            int lw_lo = 0;
+            int lw_hi = keys.len;
+            while lw_lo < lw_hi {
+                int lw_mid = lw_lo + (lw_hi - lw_lo) / 2;
+                if keys.get(lw_mid) < key {
+                    lw_lo = lw_mid + 1;
+                } else {
+                    lw_hi = lw_mid;
+                }
+            }
+            return lw_lo;
+        }
+
+        int upperIndex -> K key {
+            int up_lo = 0;
+            int up_hi = keys.len;
+            while up_lo < up_hi {
+                int up_mid = up_lo + (up_hi - up_lo) / 2;
+                if !(key < keys.get(up_mid)) {
+                    up_lo = up_mid + 1;
+                } else {
+                    up_hi = up_mid;
+                }
+            }
+            return up_lo;
+        }
+
+        bool has -> K key {
+            int hs_i = lowerIndex(key);
+            if hs_i < keys.len && keys.get(hs_i) == key {
+                return true;
+            }
+            return false;
+        }
+
+        bool find -> K key, @V out {
+            int fd_i = lowerIndex(key);
+            if fd_i < keys.len && keys.get(fd_i) == key {
+                $out = vals.get(fd_i);
+                return true;
+            }
+            return false;
+        }
+
+        void put -> K key, V value {
+            int pt_i = lowerIndex(key);
+            if pt_i < keys.len && keys.get(pt_i) == key {
+                vals.put(pt_i, value);
+                end;
+            }
+            keys.insertAt(pt_i, key);
+            vals.insertAt(pt_i, value);
+        }
+
+        bool remove -> K key {
+            int rm_i = lowerIndex(key);
+            if rm_i >= keys.len || !(keys.get(rm_i) == key) {
+                return false;
+            }
+            keys.removeAt(rm_i);
+            vals.removeAt(rm_i);
+            return true;
+        }
+
+        ordermap_iter(K, V) iterAt -> int at {
+            ordermap_iter(K, V) it;
+            it.kdata = keys.data;
+            it.vdata = vals.data;
+            it.index = at;
+            it.total = keys.len;
+            return it;
+        }
+
+        ordermap_iter(K, V) start {
+            return iterAt(0);
+        }
+
+        ordermap_iter(K, V) stop {
+            return iterAt(keys.len);
+        }
+
+        ordermap_iter(K, V) lowerBound -> K key {
+            return iterAt(lowerIndex(key));
+        }
+
+        ordermap_iter(K, V) upperBound -> K key {
+            return iterAt(upperIndex(key));
+        }
+
+        ordermap_iter(K, V) findIter -> K key {
+            int fi_i = lowerIndex(key);
+            if fi_i >= keys.len || !(keys.get(fi_i) == key) {
+                return iterAt(keys.len);
+            }
+            return iterAt(fi_i);
+        }
+    };
+}

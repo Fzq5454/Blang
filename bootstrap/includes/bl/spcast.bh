@@ -1,0 +1,510 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/spcast: parsing numbers from decimal and base-N text.
+ ~
+ ~  The spcast type provides whole-text parsers for signed 32-bit int, signed
+ ~  64-bit longlong, unsigned int/ulonglong, and the base-specific and float
+ ~  helpers. Leading and trailing space/tab blanks are skipped, an optional
+ ~  sign and the digits of the chosen base follow, and the text must end after
+ ~  optional trailing blanks. Invalid characters, an empty or partial spelling,
+ ~  a bad base or an out-of-range value make the parse fail; the non-_ok forms
+ ~  answer zero (null for integer types, 0.0 for float) and the _ok forms return
+ ~  1 for success or 0 for failure.
+ ~
+ ~  Decimal parsing accumulates an unsigned magnitude against LONGLONG_MAX or
+ ~  2^63 for the negative minimum, so LONGLONG_MIN is returned without signed
+ ~  overflow. Base-specific signed parsers use the same checked-magnitude
+ ~  scheme; unsigned parsers reject a minus sign and use UINT_MAX/ULONGLONG_MAX.
+ ~  str_float validates the full decimal/exponent spelling and asks the runtime
+ ~  _atod for the nearest double, rejecting NaN and infinite overflow. The
+ ~  longlong readers live in file-scope helpers so their unsigned 64-bit
+ ~  operations are resolved with the right width. Internal helper names start
+ ~  with an underscore to avoid colliding with names of the including program.
+ ~
+ ~  Because null is zero, a failed integer parse and a valid "0" both answer 0;
+ ~  callers that must tell them apart use the corresponding _ok function.
+ ~!
+
+#once
+
+#head "limits"
+
+type spcast {
+    !!! The int the text stands for, or (int)null when the whole text is not one.
+    int str_int -> str string {
+        if string == null {
+            return (int)null;
+        }
+        int i = 0;
+        while _blank(string[i]) == 1 {
+            i = i + 1;
+        }
+        int sign = 1;
+        if string[i] == '-' {
+            sign = -1;
+            i = i + 1;
+        } else {
+            if string[i] == '+' {
+                i = i + 1;
+            }
+        }
+        !!! The value is accumulated in 64 bits and checked against the range of an
+        !!! int, so an overflow is a text that is not a number and not a wrapped
+        !!! number. The negative limit is one past INT_MAX, which is the magnitude of
+        !!! INT_MIN: the one negative value whose magnitude does not fit a positive
+        !!! int.
+        longlong limit = INT_MAX;
+        if sign < 0 {
+            limit = (longlong)INT_MAX + 1;
+        }
+        longlong acc = 0;
+        int digits = 0;
+        while _digit(string[i]) == 1 {
+            acc = acc * 10 + (longlong)(string[i] - '0');
+            if acc > limit {
+                return (int)null;
+            }
+            digits = digits + 1;
+            i = i + 1;
+        }
+        while _blank(string[i]) == 1 {
+            i = i + 1;
+        }
+        if digits == 0 {
+            return (int)null;
+        }
+        if string[i] != (char)0 {
+            return (int)null;
+        }
+        return (int)(sign * acc);
+    }
+
+    int str_int_ok -> str string {
+        if string == null {
+            return 0;
+        }
+        int i = 0;
+        while _blank(string[i]) == 1 {
+            i = i + 1;
+        }
+        int sign = 1;
+        if string[i] == '-' {
+            sign = -1;
+            i = i + 1;
+        } else {
+            if string[i] == '+' {
+                i = i + 1;
+            }
+        }
+        !!! The value is accumulated in 64 bits and checked against the range of an
+        !!! int, so an overflow is a text that is not a number and not a wrapped
+        !!! number. The negative limit is one past INT_MAX, which is the magnitude of
+        !!! INT_MIN: the one negative value whose magnitude does not fit a positive
+        !!! int.
+        longlong limit = INT_MAX;
+        if sign < 0 {
+            limit = (longlong)INT_MAX + 1;
+        }
+        longlong acc = 0;
+        int digits = 0;
+        while _digit(string[i]) == 1 {
+            acc = acc * 10 + (longlong)(string[i] - '0');
+            if acc > limit {
+                return 0;
+            }
+            digits = digits + 1;
+            i = i + 1;
+        }
+        while _blank(string[i]) == 1 {
+            i = i + 1;
+        }
+        if digits == 0 {
+            return 0;
+        }
+        if string[i] != (char)0 {
+            return 0;
+        }
+        return 1;
+    }
+
+    !!! The longlong the text stands for, or (longlong)null when the whole text is
+    !!! not one.
+    longlong str_longlong -> str string {
+        return _spcast_read_longlong(string);
+    }
+
+    !!! Whether the whole text is a longlong: 1 when it is, 0 when it is not.
+    int str_longlong_ok -> str string {
+        return _spcast_read_longlong_ok(string);
+    }
+
+    int str_int_base -> str string, int base {
+        int ok = 0;
+        return _spcast_read_int_base_h(string, base, @ok);
+    }
+
+    int str_int_base_ok -> str string, int base {
+        int ok = 0;
+        _spcast_read_int_base_h(string, base, @ok);
+        return ok;
+    }
+
+    longlong str_longlong_base -> str string, int base {
+        int ok = 0;
+        return _spcast_read_longlong_base_h(string, base, @ok);
+    }
+
+    int str_longlong_base_ok -> str string, int base {
+        int ok = 0;
+        _spcast_read_longlong_base_h(string, base, @ok);
+        return ok;
+    }
+
+    utype int str_uint -> str string {
+        int ok = 0;
+        return _spcast_read_uint_base_h(string, 10, @ok);
+    }
+
+    int str_uint_ok -> str string {
+        int ok = 0;
+        _spcast_read_uint_base_h(string, 10, @ok);
+        return ok;
+    }
+
+    utype longlong str_ulonglong -> str string {
+        int ok = 0;
+        return _spcast_read_ulonglong_base_h(string, 10, @ok);
+    }
+
+    int str_ulonglong_ok -> str string {
+        int ok = 0;
+        _spcast_read_ulonglong_base_h(string, 10, @ok);
+        return ok;
+    }
+
+    float str_float -> str string {
+        int ok = 0;
+        return _spcast_read_float_h(string, @ok);
+    }
+
+    int str_float_ok -> str string {
+        int ok = 0;
+        _spcast_read_float_h(string, @ok);
+        return ok;
+    }
+
+    !!! A blank a number may stand behind or in front of: a space or a tab.
+    int _blank -> char c {
+        if c == ' ' {
+            return 1;
+        }
+        if c == 9 {
+            return 1;
+        }
+        return 0;
+    }
+
+    !!! One decimal digit.
+    int _digit -> char c {
+        if c < '0' {
+            return 0;
+        }
+        if c > '9' {
+            return 0;
+        }
+        return 1;
+    }
+};
+
+attribute spcast: USED
+
+!!! The longlong readers are file-scope functions so the unsigned 64-bit
+!!! arithmetic and comparisons are resolved in a function body of their own.
+longlong _spcast_read_longlong -> str string {
+    if string == null {
+        return (longlong)null;
+    }
+    spcast sc;
+    int i = 0;
+    while sc._blank(string[i]) == 1 {
+        i = i + 1;
+    }
+    int sign = 1;
+    if string[i] == '-' {
+        sign = -1;
+        i = i + 1;
+    } else {
+        if string[i] == '+' {
+            i = i + 1;
+        }
+    }
+    !!! The magnitude is accumulated unsigned, so the whole negative range fits:
+    !!! for a negative number the limit is 2^63, one more than LONGLONG_MAX.
+    !!! Checking before multiply/add keeps an over-wide text from wrapping.
+    utype longlong limit = (utype longlong)LONGLONG_MAX;
+    if sign < 0 {
+        limit = limit + (utype longlong)1;
+    }
+    utype longlong acc = 0;
+    int digits = 0;
+    while sc._digit(string[i]) == 1 {
+        utype longlong d = (utype longlong)(string[i] - '0');
+        if acc > (limit - d) / (utype longlong)10 {
+            return (longlong)null;
+        }
+        acc = acc * (utype longlong)10 + d;
+        digits = digits + 1;
+        i = i + 1;
+    }
+    while sc._blank(string[i]) == 1 {
+        i = i + 1;
+    }
+    if digits == 0 {
+        return (longlong)null;
+    }
+    if string[i] != (char)0 {
+        return (longlong)null;
+    }
+    if sign < 0 {
+        return (longlong)((utype longlong)0 - acc);
+    }
+    return (longlong)acc;
+}
+
+int _spcast_read_longlong_ok -> str string {
+    if string == null {
+        return 0;
+    }
+    spcast sc;
+    int i = 0;
+    while sc._blank(string[i]) == 1 {
+        i = i + 1;
+    }
+    int sign = 1;
+    if string[i] == '-' {
+        sign = -1;
+        i = i + 1;
+    } else {
+        if string[i] == '+' {
+            i = i + 1;
+        }
+    }
+    utype longlong limit = (utype longlong)LONGLONG_MAX;
+    if sign < 0 {
+        limit = limit + (utype longlong)1;
+    }
+    utype longlong acc = 0;
+    int digits = 0;
+    while sc._digit(string[i]) == 1 {
+        utype longlong d = (utype longlong)(string[i] - '0');
+        if acc > (limit - d) / (utype longlong)10 {
+            return 0;
+        }
+        acc = acc * (utype longlong)10 + d;
+        digits = digits + 1;
+        i = i + 1;
+    }
+    while sc._blank(string[i]) == 1 {
+        i = i + 1;
+    }
+    if digits == 0 {
+        return 0;
+    }
+    if string[i] != (char)0 {
+        return 0;
+    }
+    return 1;
+}
+
+ stub float _atod -> str string;
+
+int _spcast_is_blank -> char c {
+    if c == ' ' {
+        return 1;
+    }
+    if c == 9 {
+        return 1;
+    }
+    return 0;
+}
+
+int _spcast_digit_value -> char c {
+    if c >= '0' && c <= '9' {
+        return (int)c - (int)'0';
+    }
+    if c >= 'a' && c <= 'z' {
+        return (int)c - (int)'a' + 10;
+    }
+    if c >= 'A' && c <= 'Z' {
+        return (int)c - (int)'A' + 10;
+    }
+    return -1;
+}
+
+!!! Shared magnitude parser for the signed and unsigned bases. The caller supplies
+!!! the positive and negative limits and decides whether a leading '-' is allowed.
+utype longlong _spcast_read_integer_core -> str string, int base, int allow_negative, utype longlong pos_limit, utype longlong neg_limit, @int ok, @int is_negative {
+    $ok = 0;
+    $is_negative = 0;
+    if string == null {
+        return 0;
+    }
+    if base < 2 || base > 36 {
+        return 0;
+    }
+    int i = 0;
+    while _spcast_is_blank(string[i]) == 1 {
+        i = i + 1;
+    }
+    int neg = 0;
+    if string[i] == '-' && allow_negative == 1 {
+        neg = 1;
+        i = i + 1;
+    } else {
+        if string[i] == '+' {
+            i = i + 1;
+        }
+    }
+    utype longlong limit = pos_limit;
+    if neg == 1 {
+        limit = neg_limit;
+    }
+    utype longlong ub = (utype longlong)base;
+    utype longlong acc = 0;
+    int digits = 0;
+    while true {
+        int dv = _spcast_digit_value(string[i]);
+        if dv < 0 || dv >= base {
+            skip;
+        }
+        utype longlong d = (utype longlong)dv;
+        if d > limit {
+            return 0;
+        }
+        if acc > (limit - d) / ub {
+            return 0;
+        }
+        acc = acc * ub + d;
+        digits = digits + 1;
+        i = i + 1;
+    }
+    while _spcast_is_blank(string[i]) == 1 {
+        i = i + 1;
+    }
+    if digits == 0 {
+        return 0;
+    }
+    if string[i] != (char)0 {
+        return 0;
+    }
+    $ok = 1;
+    $is_negative = neg;
+    if neg == 1 {
+        return (utype longlong)0 - acc;
+    }
+    return acc;
+}
+
+int _spcast_read_int_base_h -> str string, int base, @int ok {
+    int neg = 0;
+    utype longlong pos = (utype longlong)INT_MAX;
+    utype longlong neglim = pos + (utype longlong)1;
+    utype longlong u = _spcast_read_integer_core(string, base, 1, pos, neglim, ok, @neg);
+    return (int)u;
+}
+
+longlong _spcast_read_longlong_base_h -> str string, int base, @int ok {
+    utype longlong pos = (utype longlong)LONGLONG_MAX;
+    utype longlong neglim = pos + (utype longlong)1;
+    int neg = 0;
+    utype longlong u = _spcast_read_integer_core(string, base, 1, pos, neglim, ok, @neg);
+    return (longlong)u;
+}
+
+utype int _spcast_read_uint_base_h -> str string, int base, @int ok {
+    int neg = 0;
+    utype longlong pos = (utype longlong)UINT_MAX;
+    utype longlong u = _spcast_read_integer_core(string, base, 0, pos, 0, ok, @neg);
+    return (utype int)u;
+}
+
+utype longlong _spcast_read_ulonglong_base_h -> str string, int base, @int ok {
+    int neg = 0;
+    return _spcast_read_integer_core(string, base, 0, (utype longlong)ULONGLONG_MAX, 0, ok, @neg);
+}
+
+!!! Validate a complete decimal floating-point spelling. `start` receives the
+!!! first non-blank character, where `_atod` is handed the text.
+int _spcast_validate_float -> str string, @int start {
+    $start = 0;
+    if string == null {
+        return 0;
+    }
+    int i = 0;
+    while _spcast_is_blank(string[i]) == 1 {
+        i = i + 1;
+    }
+    $start = i;
+    if string[i] == '+' || string[i] == '-' {
+        i = i + 1;
+    }
+    int digits = 0;
+    while string[i] >= '0' && string[i] <= '9' {
+        digits = digits + 1;
+        i = i + 1;
+    }
+    if string[i] == '.' {
+        i = i + 1;
+        while string[i] >= '0' && string[i] <= '9' {
+            digits = digits + 1;
+            i = i + 1;
+        }
+    }
+    if digits == 0 {
+        return 0;
+    }
+    if string[i] == 'e' || string[i] == 'E' {
+        i = i + 1;
+        if string[i] == '+' || string[i] == '-' {
+            i = i + 1;
+        }
+        int expdigits = 0;
+        while string[i] >= '0' && string[i] <= '9' {
+            expdigits = expdigits + 1;
+            i = i + 1;
+        }
+        if expdigits == 0 {
+            return 0;
+        }
+    }
+    while _spcast_is_blank(string[i]) == 1 {
+        i = i + 1;
+    }
+    if string[i] != (char)0 {
+        return 0;
+    }
+    return 1;
+}
+
+float _spcast_atod -> str string { return _atod(string); }
+
+float _spcast_read_float_h -> str string, @int ok {
+    $ok = 0;
+    int start = 0;
+    if _spcast_validate_float(string, @start) == 0 {
+        return 0.0;
+    }
+    @char p = (@char)string;
+    float v = _spcast_atod((str)(p + start));
+    if v != v {
+        return 0.0;
+    }
+    float finite = v - v;
+    if finite != 0.0 {
+        return 0.0;
+    }
+    $ok = 1;
+    return v;
+}
+
+attribute _spcast_atod: USED

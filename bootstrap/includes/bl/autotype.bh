@@ -1,0 +1,37 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/autotype: deprecated program-type compatibility header.
+ ~
+ ~  This header used to describe the three program entry forms (console main,
+ ~  DLL DllMain and window WinMain) and dispatch the chosen form through a
+ ~  generated entry type. That mechanism is retired: the declarations below
+ ~  are commented out, and the header only warns a source that still names it.
+ ~  It is kept so old files can still be preprocessed while they remove the
+ ~  obsolete #head "autotype" line.
+ ~!
+
+#once
+
+#warning this file was DEPRECATED, DONT INCLUDE THIS FILE (for compatibility)
+
+#if defined(__no_deprecated_autotype)
+    export __type {
+    function void main {
+        #to type=console
+    },
+    function void DllMain {
+        #to type=dll
+    },
+    function void WinMain {
+        #to type=win
+    }
+};
+
+stub __type_sys__ __type;
+
+use __type_sys__ {
+    #import [*__main_code__]
+};
+
+#export *__main_code__
+#endif

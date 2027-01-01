@@ -1,0 +1,28 @@
+# ---- build output ----
+bin/
+stage2/
+obj/
+bootstrap/bin/
+bootstrap/meta/
+meta/
+out/
+tests/out/
+tmp_probe/
+__pycache__/
+*.exe
+*.dll
+*.dll.a
+*.lib
+# Import libraries linked with -l are part of the source tree.
+!lib/*.lib
+*.r
+*.i
+*.o
+*.obj
+*.bst
+*.bmeta
+a.out*
+*.vsix
+
+# ---- editor / local scratch ----
+.vscode/

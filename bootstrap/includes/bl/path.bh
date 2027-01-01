@@ -1,0 +1,313 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/path: textual file-system path manipulation.
+ ~
+ ~  path and the path_* functions work on byte strings only and never touch the
+ ~  disk. Both slash and backslash are accepted as separators. normalize and
+ ~  normalized resolve dot and dot-dot segments, collapse repeated separators
+ ~  and produce a canonical backslash form. path exposes its text, length,
+ ~  absolute test, parent, child join, final name, stem and extension, and
+ ~  content equality; the matching path_* functions are available without
+ ~  constructing a path object.
+ ~!
+
+#once
+
+#head "strbuf"
+
+local int _path_slen -> str s {
+    if s == null {
+        return 0;
+    }
+    int i = 0;
+    while s[i] != (char)0 {
+        i = i + 1;
+    }
+    return i;
+}
+
+local bool _path_sep -> char c {
+    if c == '/' || c == '\\' {
+        return true;
+    }
+    return false;
+}
+
+local str _path_slice -> str s, int from, int len {
+    strbuf sb;
+    int i = 0;
+    while i < len {
+        sb.addChar(s[from + i]);
+        i = i + 1;
+    }
+    str out = sb.copyStr();
+    sb.release();
+    return out;
+}
+
+local bool _path_same -> str a, str b {
+    strbuf sb;
+    sb.add(a);
+    bool res = sb.equals(b);
+    sb.release();
+    return res;
+}
+
+local bool _path_is_alpha -> char c {
+    if c >= 'A' && c <= 'Z' {
+        return true;
+    }
+    if c >= 'a' && c <= 'z' {
+        return true;
+    }
+    return false;
+}
+
+local bool _path_abs -> str p {
+    int n = _path_slen(p);
+    if n <= 0 {
+        return false;
+    }
+    char c0 = p[0];
+    if _path_sep(c0) {
+        return true;
+    }
+    if n >= 2 && _path_is_alpha(c0) && p[1] == ':' {
+        return true;
+    }
+    return false;
+}
+
+local str _path_normalize_impl -> str p {
+    int n = _path_slen(p);
+    strbuf out;
+    if n == 0 {
+        return out.copyStr();
+    }
+    int i = 0;
+    int abs = 0;
+    if n >= 2 && p[1] == ':' && _path_is_alpha(p[0]) {
+        out.addChar(p[0]);
+        out.addChar(':');
+        i = 2;
+        if i < n && _path_sep(p[i]) {
+            out.addChar('\\');
+            abs = 1;
+            i = i + 1;
+            while i < n && _path_sep(p[i]) {
+                i = i + 1;
+            }
+        }
+    } elif _path_sep(p[0]) {
+        out.addChar('\\');
+        abs = 1;
+        i = 1;
+        while i < n && _path_sep(p[i]) {
+            i = i + 1;
+        }
+    }
+    vector(str) parts;
+    int start = i;
+    while i <= n {
+        if i == n || _path_sep(p[i]) {
+            int plen = i - start;
+            if plen > 0 {
+                str seg = _path_slice(p, start, plen);
+                if !_path_same(seg, ".") {
+                    if _path_same(seg, "..") {
+                        if parts.len > 0 {
+                            str last = parts.get(parts.len - 1);
+                            if !_path_same(last, "..") {
+                                parts.removeAt(parts.len - 1);
+                            } else {
+                                if abs == 0 {
+                                    parts.add(seg);
+                                }
+                            }
+                        } else {
+                            if abs == 0 {
+                                parts.add(seg);
+                            }
+                        }
+                    } else {
+                        parts.add(seg);
+                    }
+                }
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    int k = 0;
+    while k < parts.len {
+        if k == 0 {
+            char lastc = (char)0;
+            if out.length() > 0 {
+                lastc = out.get(out.length() - 1);
+            }
+            if out.length() > 0 && !_path_sep(lastc) {
+                out.addChar('\\');
+            }
+        } else {
+            out.addChar('\\');
+        }
+        out.add(parts.get(k));
+        k = k + 1;
+    }
+    if out.length() == 0 {
+        out.add(".");
+    }
+    str result = out.copyStr();
+    out.release();
+    return result;
+}
+
+str path_normalize -> str p {
+    return _path_normalize_impl(p);
+}
+
+str path_join -> str base, str part {
+    strbuf sb;
+    sb.add(base);
+    if sb.length() > 0 {
+        char last = sb.get(sb.length() - 1);
+        if !_path_sep(last) {
+            sb.addChar('\\');
+        }
+    }
+    sb.add(part);
+    str joined = sb.cstr();
+    str out = _path_normalize_impl(joined);
+    sb.release();
+    return out;
+}
+
+str path_parent -> str p {
+    str norm = _path_normalize_impl(p);
+    int n = _path_slen(norm);
+    if n <= 1 {
+        return "";
+    }
+    int i = n - 1;
+    while i >= 0 && norm[i] != '\\' {
+        i = i - 1;
+    }
+    if i < 0 {
+        return "";
+    }
+    if i == 0 {
+        return "\\";
+    }
+    if i == 2 && norm[1] == ':' {
+        return _path_slice(norm, 0, 3);
+    }
+    return _path_slice(norm, 0, i);
+}
+
+str path_name -> str p {
+    str norm = _path_normalize_impl(p);
+    int n = _path_slen(norm);
+    if n == 0 || _path_same(norm, ".") {
+        return "";
+    }
+    int i = n - 1;
+    while i >= 0 && norm[i] != '\\' {
+        i = i - 1;
+    }
+    if i < 0 {
+        return norm;
+    }
+    return _path_slice(norm, i + 1, n - i - 1);
+}
+
+str path_ext -> str p {
+    str nm = path_name(p);
+    int n = _path_slen(nm);
+    int i = n - 1;
+    while i >= 0 && nm[i] != '.' {
+        i = i - 1;
+    }
+    if i <= 0 {
+        return "";
+    }
+    return _path_slice(nm, i, n - i);
+}
+
+str path_stem -> str p {
+    str nm = path_name(p);
+    int n = _path_slen(nm);
+    int i = n - 1;
+    while i >= 0 && nm[i] != '.' {
+        i = i - 1;
+    }
+    if i <= 0 {
+        return nm;
+    }
+    return _path_slice(nm, 0, i);
+}
+
+type path {
+    strbuf buf;
+
+    init path -> str s {
+        buf.add(s);
+    }
+
+    str text {
+        return buf.cstr();
+    }
+
+    int length {
+        return buf.length();
+    }
+
+    bool empty {
+        return buf.empty();
+    }
+
+    bool absolute {
+        return _path_abs(buf.cstr());
+    }
+
+    void set -> str s {
+        buf.clear();
+        buf.add(s);
+    }
+
+    path parent {
+        path p = path_parent(buf.cstr());
+        return p;
+    }
+
+    path child -> str name {
+        path p = path_join(buf.cstr(), name);
+        return p;
+    }
+
+    str name {
+        return path_name(buf.cstr());
+    }
+
+    str stem {
+        return path_stem(buf.cstr());
+    }
+
+    str ext {
+        return path_ext(buf.cstr());
+    }
+
+    path normalized {
+        path p = _path_normalize_impl(buf.cstr());
+        return p;
+    }
+
+    void normalize {
+        str norm = _path_normalize_impl(buf.cstr());
+        buf.clear();
+        buf.add(norm);
+    }
+
+    bool equals -> path other {
+        return buf.equals(other.text());
+    }
+};

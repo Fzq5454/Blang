@@ -1,0 +1,370 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/strbuf: growable mutable byte string.
+ ~
+ ~  strbuf keeps bytes in a vector(char) block with a trailing NUL byte, so
+ ~  length is the number of visible bytes and cstr is a plain B str view of the
+ ~  current buffer. add/addChar/addInt/addLonglong append, insert places text
+ ~  before an index, removeAt/removeRange/removeStr erase, and get/set plus
+ ~  operator[] index visible bytes. sub returns a new str; find/findFrom,
+ ~  contains, startsWith and endsWith search. reverse, toUpper, toLower and
+ ~  trim change the buffer in place. copy makes an independent strbuf and
+ ~  copyStr makes an independent NUL-terminated str. release returns the block.
+ ~
+ ~  The cstr view is borrowed: it is valid until the next mutating call or
+ ~  release. Indices and lengths count bytes, so UTF-8 characters can occupy
+ ~  several positions. Out-of-range indices throw E_OUT_OF_RANGE.
+ ~!
+
+#once
+
+#head "vector"
+#head "exception"
+
+local int _strbuf_slen -> str s {
+    if s == null {
+        return 0;
+    }
+    int i = 0;
+    while s[i] != (char)0 {
+        i = i + 1;
+    }
+    return i;
+}
+
+local bool _strbuf_is_space -> char c {
+    int v = (int)c;
+    if v == 32 || v == 9 || v == 10 || v == 13 || v == 11 || v == 12 {
+        return true;
+    }
+    return false;
+}
+
+type strbuf {
+    vector(char) buf;
+
+    void _ensure {
+        if buf.len == 0 {
+            buf.add((char)0);
+        }
+    }
+
+    int length {
+        if buf.len <= 1 {
+            return 0;
+        }
+        return buf.len - 1;
+    }
+
+    bool empty {
+        return buf.len <= 1;
+    }
+
+    void clear {
+        buf.clear();
+        buf.add((char)0);
+    }
+
+    void release {
+        buf.release();
+    }
+
+    void add -> str s {
+        _ensure();
+        if s == null {
+            end;
+        }
+        int n = _strbuf_slen(s);
+        int i = 0;
+        while i < n {
+            buf.insertAt(buf.len - 1, s[i]);
+            i = i + 1;
+        }
+    }
+
+    void addChar -> char c {
+        _ensure();
+        buf.insertAt(buf.len - 1, c);
+    }
+
+    void addInt -> int n {
+        str s = (str)n;
+        add(s);
+    }
+
+    void addLonglong -> longlong n {
+        str s = (str)n;
+        add(s);
+    }
+
+    void insert -> int at, str s {
+        _ensure();
+        int n = length();
+        if at < 0 || at > n {
+            throw E_OUT_OF_RANGE;
+        }
+        if s == null {
+            end;
+        }
+        int m = _strbuf_slen(s);
+        int i = 0;
+        while i < m {
+            buf.insertAt(at + i, s[i]);
+            i = i + 1;
+        }
+    }
+
+    void removeAt -> int at {
+        int n = length();
+        if at < 0 || at >= n {
+            throw E_OUT_OF_RANGE;
+        }
+        buf.removeAt(at);
+    }
+
+    void removeRange -> int at, int cnt {
+        int n = length();
+        if at < 0 || cnt < 0 || at > n || cnt > n - at {
+            throw E_OUT_OF_RANGE;
+        }
+        int i = 0;
+        while i < cnt {
+            buf.removeAt(at);
+            i = i + 1;
+        }
+    }
+
+    bool removeStr -> str s {
+        int where = find(s);
+        if where < 0 {
+            return false;
+        }
+        removeRange(where, _strbuf_slen(s));
+        return true;
+    }
+
+    char get -> int at {
+        int n = length();
+        if at < 0 || at >= n {
+            throw E_OUT_OF_RANGE;
+        }
+        return buf.get(at);
+    }
+
+    void set -> int at, char c {
+        int n = length();
+        if at < 0 || at >= n {
+            throw E_OUT_OF_RANGE;
+        }
+        buf.put(at, c);
+    }
+
+    char operator [] -> int at {
+        return get(at);
+    }
+
+    void operator []= -> int at, char c {
+        set(at, c);
+    }
+
+    str sub -> int at, int cnt {
+        int n = length();
+        if at < 0 || cnt < 0 || at > n || cnt > n - at {
+            throw E_OUT_OF_RANGE;
+        }
+        strbuf out;
+        out._ensure();
+        int i = 0;
+        while i < cnt {
+            out.buf.insertAt(out.buf.len - 1, buf.get(at + i));
+            i = i + 1;
+        }
+        str result = out.copyStr();
+        out.release();
+        return result;
+    }
+
+    int findFrom -> str s, int from {
+        _ensure();
+        int total = length();
+        if from < 0 {
+            from = 0;
+        }
+        if from > total {
+            return -1;
+        }
+        int m = _strbuf_slen(s);
+        if m == 0 {
+            return from;
+        }
+        int last = total - m;
+        int i = from;
+        while i <= last {
+            int j = 0;
+            int same = 1;
+            while j < m && same != 0 {
+                if buf.get(i + j) != s[j] {
+                    same = 0;
+                }
+                j = j + 1;
+            }
+            if same != 0 {
+                return i;
+            }
+            i = i + 1;
+        }
+        return -1;
+    }
+
+    int find -> str s {
+        return findFrom(s, 0);
+    }
+
+    bool equals -> str s {
+        _ensure();
+        int m = _strbuf_slen(s);
+        if m != length() {
+            return false;
+        }
+        int i = 0;
+        while i < m {
+            if buf.get(i) != s[i] {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+
+    bool contains -> str s {
+        return find(s) >= 0;
+    }
+
+    bool startsWith -> str s {
+        _ensure();
+        int m = _strbuf_slen(s);
+        if m > length() {
+            return false;
+        }
+        int i = 0;
+        while i < m {
+            if buf.get(i) != s[i] {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+
+    bool endsWith -> str s {
+        _ensure();
+        int m = _strbuf_slen(s);
+        int n = length();
+        if m > n {
+            return false;
+        }
+        int i = 0;
+        while i < m {
+            if buf.get(n - m + i) != s[i] {
+                return false;
+            }
+            i = i + 1;
+        }
+        return true;
+    }
+
+    void reverse {
+        _ensure();
+        int i = 0;
+        int j = length() - 1;
+        while i < j {
+            buf.swap(i, j);
+            i = i + 1;
+            j = j - 1;
+        }
+    }
+
+    void toUpper {
+        _ensure();
+        int n = length();
+        int i = 0;
+        while i < n {
+            int c = (int)buf.get(i);
+            if c >= 97 && c <= 122 {
+                buf.put(i, (char)(c - 32));
+            }
+            i = i + 1;
+        }
+    }
+
+    void toLower {
+        _ensure();
+        int n = length();
+        int i = 0;
+        while i < n {
+            int c = (int)buf.get(i);
+            if c >= 65 && c <= 90 {
+                buf.put(i, (char)(c + 32));
+            }
+            i = i + 1;
+        }
+    }
+
+    void trim {
+        _ensure();
+        int n = length();
+        int st = 0;
+        while st < n && _strbuf_is_space(buf.get(st)) {
+            st = st + 1;
+        }
+        int en = n;
+        while en > st && _strbuf_is_space(buf.get(en - 1)) {
+            en = en - 1;
+        }
+        if st > 0 {
+            removeRange(0, st);
+        }
+        int cut = en - st;
+        int after = length();
+        if cut < after {
+            removeRange(cut, after - cut);
+        }
+    }
+
+    str cstr {
+        _ensure();
+        @char p = buf.data;
+        return (str)p;
+    }
+
+    str copyStr {
+        _ensure();
+        int n = length();
+        @void cell;
+        malloc(@cell, n + 1);
+        if cell == null {
+            throw E_ALLOC;
+        }
+        @char dst = (@char)cell;
+        @char src = buf.data;
+        int i = 0;
+        while i <= n {
+            dst[i] = src[i];
+            i = i + 1;
+        }
+        return (str)cell;
+    }
+
+    strbuf copy {
+        _ensure();
+        strbuf out;
+        out._ensure();
+        int n = length();
+        int i = 0;
+        while i < n {
+            out.addChar(buf.get(i));
+            i = i + 1;
+        }
+        return out;
+    }
+};

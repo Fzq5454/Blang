@@ -1,0 +1,87 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/stdsrt: core runtime services for memory, console and encoding.
+ ~
+ ~  The system type binds console input/output and encoding changes through
+ ~  libbrtm.dll: out/err/std_out write typed values, in reads one
+ ~  whitespace-delimited token, and setEncoding selects a console code page.
+ ~  The remaining bindings expose the runtime heap: memory reports a block's
+ ~  byte size; malloc/unlink use the runtime pool; mallocA/unlinkA use the
+ ~  process heap for blocks that must be returned to the system.
+ ~
+ ~  This header also declares the Encoding kind and the rule warning when a
+ ~  malloc call has no matching unlink call. Strings and numbers have compiler
+ ~  builtin conversions in addition to these runtime helpers.
+ ~!
+
+#once
+
+ stub int _memory -> @void addr;
+
+!!! version a
+
+ stub bool _malloc -> @void addr, int bytes;
+
+ stub void _unlink -> @void addr;
+
+!!! version b
+
+ stub bool _mallocA -> @void addr, int bytes;
+
+ stub void _unlinkA -> @void addr;
+
+!!! end
+
+kind Encoding { 
+	CP1250, CP1251, CP1252, CP1253, CP1254, 
+	
+	CP1255, CP1256, CP1257, CP1258, CP936, CP949, CP950, 
+
+	CP932, CP874, CP20866, CP21866, CP437, CP737, CP775, CP850, 
+
+	CP852, CP855, CP857, CP858, CP860, CP861, CP862, CP863, CP864, CP865, CP866, CP869, 
+
+	UTF_8, UTF_16, UTF_16LE, UTF_16BE, UTF_32, UTF_32LE, UTF_32BE, UCS_2, 
+
+	ISO_8859_1, ISO_8859_2, ISO_8859_3, ISO_8859_4, ISO_8859_5, ISO_8859_6, ISO_8859_7, ISO_8859_8, ISO_8859_9,
+
+	ISO_8859_10, ISO_8859_11, ISO_8859_13, ISO_8859_14, ISO_8859_15, ISO_8859_16,
+
+	CP10000, CP10004, CP10006, CP10007, CP10010, CP10017, CP10029, CP10079, CP10081, CP10082, 
+
+	CP037, CP273, CP277, CP278, CP280, CP284, CP285, CP297, CP420, CP423, CP424, CP500, CP871, CP875, CP880, 
+
+	CP905, CP924, CP1026, CP1047, CP1140, CP1141, CP1142, CP1143, CP1144, CP1145, CP1146, CP1147, CP1148, CP1149
+}
+
+
+
+rule warn(msg_en_zh(pair(not_pair(_malloc, _unlink), "warning", "malloc and free are not match", _malloc, _unlink), "malloc and unlink are not match", "malloc 和 unlink 调用不匹配"))
+
+
+int memory -> @void addr { return _memory(addr); }
+bool malloc -> @void addr, int bytes { return (bool)_malloc(addr, bytes); }
+void unlink -> @void addr { _unlink(addr); }
+bool mallocA -> @void addr, int bytes { return (bool)_mallocA(addr, bytes); }
+void unlinkA -> @void addr { _unlinkA(addr); }
+
+stub void _system_out -> any args;
+stub void _system_err -> any args;
+stub void _system_std_out -> any args;
+stub str _system_in -> str prt;
+stub void _system_set_encoding -> Encoding encoding;
+
+type system {
+    void out -> any s... { _system_out(s); }
+    void err -> any s... { _system_err(s); }
+    void std_out -> any s... { _system_std_out(s); }
+    str in -> str prt { return _system_in(prt); }
+    void setEncoding -> Encoding encoding { _system_set_encoding(encoding); }
+};
+
+attribute system: USED
+attribute memory: USED
+attribute malloc: USED
+attribute unlink: USED
+attribute mallocA: USED
+attribute unlinkA: USED

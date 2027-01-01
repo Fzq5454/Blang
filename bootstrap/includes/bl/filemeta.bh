@@ -1,0 +1,183 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/filemeta: read-only file and directory metadata.
+ ~
+ ~  statFile queries a path with the Windows file-find API and fills a filemeta
+ ~  value with ok/exists, isFile/isDir/readonly, byte size, and creation and
+ ~  modification times as UTC Unix seconds. exists/isFile/isDir are shortcuts
+ ~  over the same query and sameFile compares the full-path text of two
+ ~  existing entries case-insensitively. Including this header automatically
+ ~  asks the compiler to link kernel32. formatTime renders a Unix second value as
+ ~  "YYYY/MM/DD HH:MM:SS" in UTC; formatLocalTime renders it in the local time
+ ~  zone using FileTimeToLocalFileTime.
+ ~!
+
+#once
+
+#bto -system kernel32
+
+type filemeta {
+    bool ok;
+    bool exists;
+    bool isFile;
+    bool isDir;
+    bool readonly;
+
+    longlong bytes;
+    longlong created;
+    longlong modified;
+};
+
+local bool _fm_valid_handle -> @void h {
+    if h == null {
+        return false;
+    }
+    if (int)h == -1 {
+        return false;
+    }
+    return true;
+}
+
+local longlong _fm_filetime -> @int ip, int lowi, int highi {
+    utype longlong ft = ((utype longlong)(utype int)ip[highi] << 32) | (utype longlong)(utype int)ip[lowi];
+    utype longlong epoch = (utype longlong)116444736000000000;
+    if ft < epoch {
+        return 0;
+    }
+    return (longlong)((ft - epoch) / 10000000);
+}
+
+filemeta statFile -> str fp {
+    filemeta m;
+    m.ok = false;
+    m.exists = false;
+    m.isFile = false;
+    m.isDir = false;
+    m.readonly = false;
+    m.bytes = 0;
+    m.created = 0;
+    m.modified = 0;
+    if fp == null {
+        return m;
+    }
+    char fm_data[320];
+    @void fm_dp = (@void)fm_data;
+    @void fm_h = FindFirstFileA(fp, fm_dp);
+    if !_fm_valid_handle(fm_h) {
+        return m;
+    }
+    m.ok = true;
+    m.exists = true;
+    @int ip = (@int)fm_data;
+    int attrs = ip[0];
+    m.isDir = (attrs & 16) != 0;
+    m.isFile = !m.isDir;
+    m.readonly = (attrs & 1) != 0;
+    utype longlong sh = (utype longlong)(utype int)ip[7];
+    utype longlong sl = (utype longlong)(utype int)ip[8];
+    m.bytes = (longlong)((sh << 32) | sl);
+    m.created = _fm_filetime(ip, 1, 2);
+    m.modified = _fm_filetime(ip, 5, 6);
+    FindClose(fm_h);
+    return m;
+}
+
+bool exists -> str fp {
+    filemeta m = statFile(fp);
+    return m.ok && m.exists;
+}
+
+bool isFile -> str fp {
+    filemeta m = statFile(fp);
+    return m.ok && m.isFile;
+}
+
+bool isDir -> str fp {
+    filemeta m = statFile(fp);
+    return m.ok && m.isDir;
+}
+
+bool sameFile -> str a, str b {
+    filemeta ma = statFile(a);
+    filemeta mb = statFile(b);
+    if !ma.ok || !mb.ok {
+        return false;
+    }
+    char ba[1024];
+    char bb[1024];
+    utype int na = GetFullPathNameA(a, (utype int)1024, (str)ba, null);
+    utype int nb = GetFullPathNameA(b, (utype int)1024, (str)bb, null);
+    if na == 0 || nb == 0 {
+        return false;
+    }
+    if na >= 1024 || nb >= 1024 {
+        return false;
+    }
+    ba[na] = (char)0;
+    bb[nb] = (char)0;
+    int i = 0;
+    while ba[i] != (char)0 && bb[i] != (char)0 {
+        int ca = (int)ba[i];
+        int cb = (int)bb[i];
+        if ca >= 65 && ca <= 90 {
+            ca = ca + 32;
+        }
+        if cb >= 65 && cb <= 90 {
+            cb = cb + 32;
+        }
+        if ca != cb {
+            return false;
+        }
+        i = i + 1;
+    }
+    if ba[i] == bb[i] {
+        return true;
+    }
+    return false;
+}
+
+local str _fm_pad2 -> int v {
+    if v < 10 {
+        return "0" + (str)v;
+    }
+    return (str)v;
+}
+
+local str _fm_format_time -> longlong seconds, bool asLocal {
+    if seconds < 0 {
+        return "";
+    }
+    utype longlong ticks = (utype longlong)seconds * (utype longlong)10000000 +
+                           (utype longlong)116444736000000000;
+    longlong ft = (longlong)ticks;
+    longlong t = ft;
+    if asLocal {
+        longlong lt = 0;
+        if FileTimeToLocalFileTime(@ft, @lt) == 0 {
+            return "";
+        }
+        t = lt;
+    }
+    char st[16];
+    @void sp = (@void)st;
+    if FileTimeToSystemTime(@t, sp) == 0 {
+        return "";
+    }
+    @char bp = (@char)st;
+    int year = (int)bp[0] | ((int)bp[1] << 8);
+    int month = (int)bp[2] | ((int)bp[3] << 8);
+    int day = (int)bp[6] | ((int)bp[7] << 8);
+    int hour = (int)bp[8] | ((int)bp[9] << 8);
+    int minute = (int)bp[10] | ((int)bp[11] << 8);
+    int second = (int)bp[12] | ((int)bp[13] << 8);
+    return (str)year + "/" + _fm_pad2(month) + "/" + _fm_pad2(day) + " " +
+           _fm_pad2(hour) + ":" + _fm_pad2(minute) + ":" + _fm_pad2(second);
+}
+
+str formatTime -> longlong seconds {
+    return _fm_format_time(seconds, false);
+}
+
+str formatLocalTime -> longlong seconds {
+    return _fm_format_time(seconds, true);
+}

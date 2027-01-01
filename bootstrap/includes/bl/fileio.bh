@@ -1,0 +1,42 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/fileio: minimal file handle and whole-file text/byte I/O.
+ ~
+ ~  The six runtime stubs call libbfile.dll. getFile opens a path with
+ ~  a C-style mode string and returns an opaque handle, or null on failure.
+ ~  readFile reads rows/columns of a text file; readFileA keeps embedded NUL
+ ~  bytes; readFileChar fetches one character; writeFile writes a string and
+ ~  writeFileByte writes one byte. A file is treated as a grid of lines:
+ ~  rows split on newline, columns count character offsets from the line start;
+ ~  -1 selects all rows or all columns. The handle is an opaque @void value and
+ ~  is not a general stream: there is no close/seek/tell/status API here.
+ ~!
+
+#once
+
+#bto -dbfile
+
+ stub @void _getFile -> str path, str mode;
+
+ stub str _readFile -> @void f, int rows, int cols;
+
+ stub str _readFileA -> @void f, int rows, int cols;
+
+ stub char _readFileChar -> @void f, int row, int col;
+
+ stub void _writeFile -> @void f, str content;
+
+ stub void _writeFileByte -> @void f, int data;
+
+@void getFile -> str path, str mode { return (@void)_getFile(path, mode); }
+str readFile -> @void f, int rows, int cols { return (str)_readFile(f, rows, cols); }
+str readFileA -> @void f, int rows, int cols { return (str)_readFileA(f, rows, cols); }
+char readFileChar -> @void f, int row, int col { return (char)_readFileChar(f, row, col); }
+void writeFile -> @void f, str content { _writeFile(f, content); }
+void writeFileByte -> @void f, int data { _writeFileByte(f, data); }
+attribute getFile: USED
+attribute readFile: USED
+attribute readFileA: USED
+attribute readFileChar: USED
+attribute writeFile: USED
+attribute writeFileByte: USED

@@ -1,0 +1,47 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/hash: default 64-bit hash functions for hash containers.
+ ~
+ ~  hash answers a mixed unsigned 64-bit value for int, longlong and str keys.
+ ~  Integers are widened and passed through the splitmix64 avalanche; strings
+ ~  use 32-bit FNV-1a byte folding followed by the same mix. Reloads let a
+ ~  program add hash for its own key type and receive the same result type.
+ ~
+ ~  Hash containers use the low bits of the result after masking with a
+ ~  power-of-two bucket count. Equal keys must produce equal hashes; callers
+ ~  must keep the hash function stable while an entry is in a container.
+ ~!
+
+#once
+
+utype longlong _hash_mix -> utype longlong x {
+    x = (x ^ (x >> 30)) * (utype longlong)0xbf58476d1ce4e5b9;
+    x = (x ^ (x >> 27)) * (utype longlong)0x94d049bb133111eb;
+    x = x ^ (x >> 31);
+    return x;
+}
+
+utype longlong hash -> int k {
+    utype longlong hk_x = (utype longlong)(longlong)k;
+    return _hash_mix(hk_x);
+}
+
+reload utype longlong hash -> longlong k {
+    utype longlong hk_x = (utype longlong)k;
+    return _hash_mix(hk_x);
+}
+
+reload utype longlong hash -> str k {
+    if k == null {
+        return 0;
+    }
+    utype longlong hk_h = 2166136261;
+    int hk_i = 0;
+    while k[hk_i] != (char)0 {
+        hk_h = (hk_h ^ (utype longlong)k[hk_i]) * 16777619;
+        hk_i = hk_i + 1;
+    }
+    return _hash_mix(hk_h);
+}
+
+attribute hash: USED

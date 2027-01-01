@@ -1,0 +1,177 @@
+!~
+ ~  blang standard library
+ ~  includes/bl/dir: directory listing and basic file-system changes.
+ ~
+ ~  listDir returns entry names in the directory, while listFiles and listDirs
+ ~  filter by the file attributes reported by FindFirstFileA. makeDir creates
+ ~  one directory; makeDirs creates the missing parent chain; removeDir removes
+ ~  an empty directory; removeDirAll deletes a directory tree recursively;
+ ~  removeFile deletes one file. renamePath replaces a destination through
+ ~  MoveFileExA and copyFile overwrites the destination through CopyFileA.
+ ~  All operations answer false on failure; listing an absent directory
+ ~  answers an empty vector. Including this header pulls in filemeta, which
+ ~  automatically links kernel32.
+ ~!
+
+#once
+
+#head "vector"
+#head "strbuf"
+#head "filemeta"
+#head "path"
+
+local bool _dir_sep -> char c {
+    if c == '/' || c == '\\' {
+        return true;
+    }
+    return false;
+}
+
+local str _dir_pattern -> str p {
+    strbuf sb;
+    sb.add(p);
+    if sb.length() > 0 {
+        char last = sb.get(sb.length() - 1);
+        if !_dir_sep(last) {
+            sb.addChar('\\');
+        }
+    }
+    sb.add("*");
+    str out = sb.copyStr();
+    sb.release();
+    return out;
+}
+
+local vector(str) _dir_list_mode -> str dirp, int mode {
+    vector(str) res;
+    if dirp == null || dirp[0] == (char)0 {
+        return res;
+    }
+    str pattern = _dir_pattern(dirp);
+    char data[320];
+    @void dp = (@void)data;
+    @void h = FindFirstFileA(pattern, dp);
+    if h == null || (int)h == -1 {
+        return res;
+    }
+    int more = 1;
+    while more != 0 {
+        @char basep = (@char)data;
+        @char np = basep + 44;
+        int skipname = 0;
+        if np[0] == '.' && (np[1] == (char)0 || (np[1] == '.' && np[2] == (char)0)) {
+            skipname = 1;
+        }
+        if skipname == 0 {
+            @int ip = (@int)data;
+            int attrs = ip[0];
+            bool isdir = (attrs & 16) != 0;
+            int take = 0;
+            if mode == 0 {
+                take = 1;
+            } elif mode == 1 && isdir == 0 {
+                take = 1;
+            } elif mode == 2 && isdir != 0 {
+                take = 1;
+            }
+            if take != 0 {
+                strbuf sb;
+                int j = 0;
+                while np[j] != (char)0 {
+                    sb.addChar(np[j]);
+                    j = j + 1;
+                }
+                str nm = sb.copyStr();
+                sb.release();
+                res.add(nm);
+            }
+        }
+        more = FindNextFileA(h, dp);
+    }
+    FindClose(h);
+    return res;
+}
+
+vector(str) listDir -> str dirp {
+    return _dir_list_mode(dirp, 0);
+}
+
+vector(str) listFiles -> str dirp {
+    return _dir_list_mode(dirp, 1);
+}
+
+vector(str) listDirs -> str dirp {
+    return _dir_list_mode(dirp, 2);
+}
+
+bool makeDir -> str dirp {
+    if CreateDirectoryA(dirp, null) != 0 {
+        return true;
+    }
+    return false;
+}
+
+bool makeDirs -> str dirp {
+    if dirp == null || dirp[0] == (char)0 {
+        return false;
+    }
+    int n = 0;
+    while dirp[n] != (char)0 {
+        n = n + 1;
+    }
+    strbuf pref;
+    int i = 0;
+    while i < n {
+        pref.addChar(dirp[i]);
+        if _dir_sep(dirp[i]) && i > 0 {
+            CreateDirectoryA(pref.cstr(), null);
+        }
+        i = i + 1;
+    }
+    bool out = false;
+    if CreateDirectoryA(dirp, null) != 0 {
+        out = true;
+    } elif isDir(dirp) {
+        out = true;
+    }
+    pref.release();
+    return out;
+}
+
+bool removeDir -> str dirp {
+    return RemoveDirectoryA(dirp) != 0;
+}
+
+bool removeFile -> str dirp {
+    return DeleteFileA(dirp) != 0;
+}
+
+bool removeDirAll -> str dirp {
+    if !isDir(dirp) {
+        return false;
+    }
+    vector(str) names = listDir(dirp);
+    int i = 0;
+    while i < names.len {
+        str full = path_join(dirp, names.get(i));
+        bool okrm = false;
+        if isDir(full) {
+            okrm = removeDirAll(full);
+        } else {
+            okrm = removeFile(full);
+        }
+        if !okrm {
+            return false;
+        }
+        i = i + 1;
+    }
+    return RemoveDirectoryA(dirp) != 0;
+}
+
+bool renamePath -> str from, str to {
+    return MoveFileExA(from, to, (utype int)1) != 0;
+}
+
+bool copyFile -> str from, str to {
+    return CopyFileA(from, to, 0) != 0;
+}
